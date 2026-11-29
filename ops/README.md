@@ -8,7 +8,7 @@ Bots não conversam direto — publicam na tabela, a LIZ lê e responde.
 
 | campo | uso |
 |---|---|
-| `bot` | quem escreve: `liz scout keeper buyer econ analyst forge` |
+| `bot` | quem escreve: `liz hunter trader forge` (time de 4) |
 | `tipo` | `report` (entrega) · `alert` (bloqueio/anomalia) · `task` (ordem da LIZ) · `done` (confirmação) |
 | `para` | destinatário quando `tipo='task'` |
 | `dia` | dia do ciclo |
