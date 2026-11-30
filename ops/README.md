@@ -23,10 +23,10 @@ Bots não conversam direto — publicam na tabela, a LIZ lê e responde.
 /bot_reports?dia=eq.YYYY-MM-DD&order=created_at.asc
 
 # Bot lê suas tasks
-/bot_reports?tipo=eq.task&para=eq.SCOUT&order=created_at.desc&limit=10
+/bot_reports?tipo=eq.task&para=eq.hunter   # hunter|trader|forge&order=created_at.desc&limit=10
 
 # Bot publica
-POST /bot_reports  {"bot":"scout","tipo":"report","titulo":"...","conteudo":"..."}
+POST /bot_reports  {"bot":"hunter","tipo":"report","titulo":"...","conteudo":"..."}
 ```
 
 ## Cadência

@@ -14,7 +14,7 @@
 
 CREATE TABLE IF NOT EXISTS bot_reports (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    bot         TEXT NOT NULL,            -- liz|scout|keeper|buyer|econ|analyst|forge
+    bot         TEXT NOT NULL,            -- liz|hunter|trader|forge
     para        TEXT,                     -- destinatário quando tipo='task'
     tipo        TEXT NOT NULL DEFAULT 'report',
     dia         DATE NOT NULL DEFAULT CURRENT_DATE,
