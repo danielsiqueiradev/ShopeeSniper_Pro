@@ -129,42 +129,109 @@ function sendToTab(tabId, message) {
 // ---- varredura em background: o dashboard manda a fila de PDPs e o
 // SW dirige UMA aba inativa pelas URLs — roda com o navegador todo em
 // segundo plano, sem depender de página visível aberta
-var sweep = { urls: [], tabId: null, timer: null };
+const SWEEP_KEY = 'ssp_sweep';
+let sweepWork = Promise.resolve();
 
-function sweepStep() {
-  var next = sweep.urls.shift();
-  if (next == null || sweep.tabId == null) {
-    if (sweep.tabId != null) {
-      chrome.tabs.remove(sweep.tabId).catch(() => {});
-    }
-    sweep = { urls: [], tabId: null, timer: null };
+function withSweep(work) {
+  const next = sweepWork.then(work);
+  sweepWork = next.catch(() => {});
+  return next;
+}
+
+async function sweepUrls() {
+  const data = await chrome.storage.local.get(SWEEP_KEY);
+  return data[SWEEP_KEY] || [];
+}
+
+async function ensureSweepAlarm() {
+  if (!(await chrome.alarms.get(SWEEP_KEY))) {
+    await chrome.alarms.create(SWEEP_KEY, { periodInMinutes: 0.5 });
+  }
+}
+
+async function sweepStep() {
+  const urls = await sweepUrls();
+  // IDs de abas valem só na sessão atual do Chrome.
+  const data = await chrome.storage.session.get(SWEEP_KEY);
+  const active = data[SWEEP_KEY];
+  const tab = active && await chrome.tabs.get(active.tabId).catch(() => null);
+  if (urls.length && tab && !tab.discarded && active.url === urls[0]) {
+    const elapsed = Date.now() - active.openedAt;
+    if (elapsed < 8000 || (tab.status === 'loading' && elapsed < 90000)) return;
+    urls.shift();
+    await chrome.storage.local.set({ [SWEEP_KEY]: urls });
+  }
+  if (!urls.length) {
+    if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
+    await chrome.storage.session.remove(SWEEP_KEY);
+    await chrome.storage.local.remove(SWEEP_KEY);
+    await chrome.alarms.clear(SWEEP_KEY);
     return;
   }
-  chrome.tabs.update(sweep.tabId, { url: next }).catch(() => {
-    sweep.tabId = null; sweepStep();
+  const next = tab
+    ? await chrome.tabs.update(tab.id, { url: urls[0] })
+    : await chrome.tabs.create({ url: urls[0], active: false });
+  await chrome.storage.session.set({
+    [SWEEP_KEY]: { url: urls[0], tabId: next.id, openedAt: Date.now() }
   });
-  // ~8s pra get_pc carregar antes de navegar de novo — gentle c/ anti-bot
-  sweep.timer = setTimeout(sweepStep, 8000);
 }
 
-async function sweepStart(urls) {
-  if (sweep.tabId != null || !urls.length) return sweep.urls.length;
-  sweep.urls = urls.slice();
-  const tab = await chrome.tabs.create({ url: sweep.urls.shift(), active: false });
-  sweep.tabId = tab.id;
-  sweep.timer = setTimeout(sweepStep, 8000);
-  return urls.length;
+function isSweepUrl(value) {
+  if (typeof value !== 'string') return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname === 'shopee.com.br';
+  } catch (e) { return false; }
 }
+
+async function sweepStart(requested) {
+  const current = await sweepUrls();
+  if (current.length) {
+    await ensureSweepAlarm();
+    return current;
+  }
+  const urls = [...new Set(requested.filter(isSweepUrl))].slice(0, 100);
+  if (!urls.length) return urls;
+  await ensureSweepAlarm();
+  await chrome.storage.local.set({ [SWEEP_KEY]: urls });
+  await sweepStep().catch(logSweepError);
+  return urls;
+}
+
+function logSweepError(e) {
+  console.warn('[ShopeeSniper BG] varredura:', e);
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === SWEEP_KEY) withSweep(sweepStep).catch(logSweepError);
+});
 
 // mensagem externa: só o dashboard (GitHub Pages / localhost) chama
 chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
-  if (msg && msg.type === 'SSP_SWEEP' && Array.isArray(msg.urls)) {
-    sweepStart(msg.urls.filter((u) => /shopee\.com\.br/.test(u)).slice(0, 100))
-      .then((n) => sendResponse({ ok: true, queued: n }))
-      .catch(() => sendResponse({ ok: false }));
-    return true;
+  if (!msg) return;
+  let work;
+  if (msg.type === 'SSP_SWEEP' && Array.isArray(msg.urls)) {
+    work = () => sweepStart(msg.urls);
+  } else if (msg.type === 'SSP_SWEEP_STATUS') {
+    work = sweepUrls;
+  } else {
+    return;
   }
+  withSweep(work)
+    .then((urls) => sendResponse({ ok: true, queued: urls.length, urls }))
+    .catch((e) => { logSweepError(e); sendResponse({ ok: false }); });
+  return true;
 });
+
+// Alarmes podem não sobreviver ao reinício do Chrome.
+function restoreSweepAlarm() {
+  withSweep(async () => {
+    if ((await sweepUrls()).length) await ensureSweepAlarm();
+  }).catch(logSweepError);
+}
+
+chrome.runtime.onStartup.addListener(restoreSweepAlarm);
+restoreSweepAlarm();
 
 // backend FastAPI é opcional (Supabase direto basta). Quando offline,
 // pausa 60s entre sondas — evita spam de "Failed to fetch" na Network
