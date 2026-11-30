@@ -130,6 +130,7 @@ function sendToTab(tabId, message) {
 // SW dirige UMA aba inativa pelas URLs — roda com o navegador todo em
 // segundo plano, sem depender de página visível aberta
 const SWEEP_KEY = 'ssp_sweep';
+const SWEEP_TAB_HASH = '#ssp-sweep';
 let sweepWork = Promise.resolve();
 
 function withSweep(work) {
@@ -154,12 +155,17 @@ async function sweepStep() {
   // IDs de abas valem só na sessão atual do Chrome.
   const data = await chrome.storage.session.get(SWEEP_KEY);
   const active = data[SWEEP_KEY];
-  const tab = active && await chrome.tabs.get(active.tabId).catch(() => null);
-  if (urls.length && tab && !tab.discarded && active.url === urls[0]) {
+  let tab = active && await chrome.tabs.get(active.tabId).catch(() => null);
+  if (!tab && urls.length) {
+    const restored = await chrome.tabs.query({});
+    tab = restored.find((t) => [t.url, t.pendingUrl]
+      .some((url) => isSweepUrl(url) && url.endsWith(SWEEP_TAB_HASH)));
+  }
+  if (urls.length && tab && !tab.discarded && active?.tabId === tab.id && active.url === urls[0]) {
     const elapsed = Date.now() - active.openedAt;
     if (elapsed < 8000 || (tab.status === 'loading' && elapsed < 90000)) return;
     urls.shift();
-    await chrome.storage.local.set({ [SWEEP_KEY]: urls });
+    if (urls.length) await chrome.storage.local.set({ [SWEEP_KEY]: urls });
   }
   if (!urls.length) {
     if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
@@ -168,9 +174,11 @@ async function sweepStep() {
     await chrome.alarms.clear(SWEEP_KEY);
     return;
   }
+  const url = new URL(urls[0]);
+  url.hash = SWEEP_TAB_HASH;
   const next = tab
-    ? await chrome.tabs.update(tab.id, { url: urls[0] })
-    : await chrome.tabs.create({ url: urls[0], active: false });
+    ? await chrome.tabs.update(tab.id, { url: url.href })
+    : await chrome.tabs.create({ url: url.href, active: false });
   await chrome.storage.session.set({
     [SWEEP_KEY]: { url: urls[0], tabId: next.id, openedAt: Date.now() }
   });

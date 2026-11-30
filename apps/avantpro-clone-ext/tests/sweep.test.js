@@ -26,8 +26,17 @@ function fakeBrowser() {
   let now = 0, nextTabId = 1;
   const tabs = new Map(), visits = [];
   const listen = (capture = () => {}) => ({ addListener: capture });
-  function worker(browserRestart = false) {
-    if (browserRestart) { session = storage(); alarm = undefined; tabs.clear(); }
+  function worker(browserRestart = false, restoreTabs = false) {
+    if (browserRestart) {
+      session = storage();
+      alarm = undefined;
+      const restored = restoreTabs ? [...tabs.values()] : [];
+      tabs.clear();
+      restored.forEach((tab) => {
+        const id = nextTabId++;
+        tabs.set(id, { ...tab, id });
+      });
+    }
     runInNewContext(background, {
       URL, Date: { now: () => now }, console,
       chrome: {
@@ -44,13 +53,17 @@ function fakeBrowser() {
         },
         tabs: {
           get: async (id) => { if (!tabs.has(id)) throw Error(); return tabs.get(id); },
+          query: async () => [...tabs.values()],
           create: async ({ url }) => {
-            visits.push(url);
-            const tab = { id: nextTabId++, status: 'complete' };
+            visits.push(url.split('#')[0]);
+            const tab = { id: nextTabId++, status: 'complete', url };
             tabs.set(tab.id, tab);
             return tab;
           },
-          update: async (id, { url }) => { visits.push(url); return tabs.get(id); },
+          update: async (id, { url }) => {
+            visits.push(url.split('#')[0]);
+            return Object.assign(tabs.get(id), { url });
+          },
           remove: async (id) => { tabs.delete(id); }
         }
       }
@@ -86,6 +99,23 @@ test('an accepted queue survives worker and browser restarts without skipping th
   assert.equal((await browser.tick()).queued, 0);
   assert.equal(browser.hasAlarm(), false);
   assert.equal(browser.tabs.size, 0);
+});
+
+test('a restored sweep tab is reused and closed without touching an unmarked tab for the same PDP', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  await browser.message({ type: 'SSP_SWEEP', urls: [first, second] });
+  browser.tabs.set(100, { id: 100, status: 'complete', url: first });
+  browser.worker(true, true);
+  assert.equal((await browser.status()).queued, 2);
+  assert.equal(browser.hasAlarm(), true);
+  const restoredIds = [...browser.tabs.keys()];
+  assert.equal((await browser.tick()).queued, 2);
+  assert.deepEqual([...browser.tabs.keys()], restoredIds);
+  assert.equal((await browser.tick()).queued, 1);
+  assert.equal((await browser.tick()).queued, 0);
+  assert.deepEqual(browser.visits, [first, first, second]);
+  assert.deepEqual([...browser.tabs.values()].map((tab) => tab.url), [first]);
 });
 
 test('dashboard queue status cannot mark items as saved; only the database date-filtered read can', async () => {
