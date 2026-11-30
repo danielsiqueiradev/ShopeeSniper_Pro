@@ -176,11 +176,16 @@ async function sweepStep() {
   }
   const url = new URL(urls[0]);
   url.hash = SWEEP_TAB_HASH;
-  const next = tab
-    ? await chrome.tabs.update(tab.id, { url: url.href })
-    : await chrome.tabs.create({ url: url.href, active: false });
+  let tabId;
+  if (!tab) {
+    tabId = (await chrome.tabs.create({ url: url.href, active: false })).id;
+  } else {
+    tabId = tab.id;
+    if (tab.url === url.href) await chrome.tabs.reload(tabId);
+    else await chrome.tabs.update(tabId, { url: url.href });
+  }
   await chrome.storage.session.set({
-    [SWEEP_KEY]: { url: urls[0], tabId: next.id, openedAt: Date.now() }
+    [SWEEP_KEY]: { url: urls[0], tabId, openedAt: Date.now() }
   });
 }
 

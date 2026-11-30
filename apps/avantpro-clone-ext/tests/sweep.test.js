@@ -24,7 +24,7 @@ function fakeBrowser() {
   const local = storage();
   let session = storage(), alarm, onAlarm, onMessage;
   let now = 0, nextTabId = 1;
-  const tabs = new Map(), visits = [];
+  const tabs = new Map(), visits = [], reloads = [];
   const listen = (capture = () => {}) => ({ addListener: capture });
   function worker(browserRestart = false, restoreTabs = false) {
     if (browserRestart) {
@@ -61,8 +61,13 @@ function fakeBrowser() {
             return tab;
           },
           update: async (id, { url }) => {
-            visits.push(url.split('#')[0]);
-            return Object.assign(tabs.get(id), { url });
+            const tab = tabs.get(id);
+            if (tab.url !== url) visits.push(url.split('#')[0]);
+            return Object.assign(tab, { url });
+          },
+          reload: async (id) => {
+            reloads.push(id);
+            visits.push(tabs.get(id).url.split('#')[0]);
           },
           remove: async (id) => { tabs.delete(id); }
         }
@@ -76,7 +81,7 @@ function fakeBrowser() {
     if (alarm) onAlarm(alarm);
     return status();
   }
-  return { worker, message, status, tick, visits, tabs, hasAlarm: () => Boolean(alarm) };
+  return { worker, message, status, tick, visits, reloads, tabs, hasAlarm: () => Boolean(alarm) };
 }
 
 test('an accepted queue survives worker and browser restarts without skipping the interrupted PDP', async () => {
@@ -101,7 +106,7 @@ test('an accepted queue survives worker and browser restarts without skipping th
   assert.equal(browser.tabs.size, 0);
 });
 
-test('a restored sweep tab is reused and closed without touching an unmarked tab for the same PDP', async () => {
+test('a restored sweep tab reloads the interrupted PDP and closes without touching an unmarked tab', async () => {
   const browser = fakeBrowser();
   browser.worker();
   await browser.message({ type: 'SSP_SWEEP', urls: [first, second] });
@@ -112,6 +117,7 @@ test('a restored sweep tab is reused and closed without touching an unmarked tab
   const restoredIds = [...browser.tabs.keys()];
   assert.equal((await browser.tick()).queued, 2);
   assert.deepEqual([...browser.tabs.keys()], restoredIds);
+  assert.deepEqual(browser.reloads, [restoredIds[0]]);
   assert.equal((await browser.tick()).queued, 1);
   assert.equal((await browser.tick()).queued, 0);
   assert.deepEqual(browser.visits, [first, first, second]);
