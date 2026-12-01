@@ -1,0 +1,146 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const { runInNewContext } = require('node:vm');
+
+const source = (name) => readFileSync(path.join(__dirname, '../src', name), 'utf8');
+const background = source('background.js');
+const overlay = source('content_overlay.js');
+const wait = () => new Promise(setImmediate);
+const ok = (rows) => ({ ok: true, json: async () => rows });
+
+function fixture(fetch, tracked = {}, configured = true) {
+  let onWorkerMessage, onOverlayMessage;
+  let cache = JSON.stringify(tracked);
+  const requests = [], replies = [], alerts = [], confirmations = [], outgoing = [];
+  const listen = (addListener = () => {}) => ({ addListener });
+  runInNewContext(background, {
+    console: { log() {}, warn() {} },
+    fetch: async (url, init) => {
+      requests.push({ url, init });
+      return fetch(new URL(url), init);
+    },
+    chrome: {
+      storage: { local: { get: async (key) => Array.isArray(key) && configured
+        ? { backendUrl: 'https://backend.invalid', supabaseUrl: 'https://db.invalid', supabaseKey: 'fixture' }
+        : {} } },
+      alarms: { onAlarm: listen() },
+      runtime: {
+        onMessage: listen((fn) => { onWorkerMessage = fn; }),
+        onMessageExternal: listen(), onStartup: listen()
+      },
+      tabs: { sendMessage: async (_id, msg) => { replies.push(msg); onOverlayMessage(msg); } }
+    }
+  });
+  runInNewContext(overlay, {
+    document: { documentElement: {}, querySelectorAll: () => [], getElementById: () => null },
+    window: { addEventListener() {}, alert: (message) => alerts.push(message),
+      confirm: (message) => { confirmations.push(message); return true; } },
+    MutationObserver: class { observe() {} },
+    setTimeout() {}, setInterval() {},
+    localStorage: {
+      getItem: (key) => key === 'ssp_tracked' ? cache : null,
+      setItem: (key, value) => { if (key === 'ssp_tracked') cache = value; }
+    },
+    chrome: { runtime: {
+      onMessage: listen((fn) => { onOverlayMessage = fn; }),
+      sendMessage: (msg) => outgoing.push(msg)
+    } }
+  });
+  outgoing.length = 0;
+  return {
+    requests, replies, alerts, confirmations, outgoing,
+    cache: () => JSON.parse(cache),
+    message: async (msg) => { onWorkerMessage(msg, { tab: { id: 1 } }); await wait(); }
+  };
+}
+
+test('raw and normalized ingest preserve monthly and historical sales', async () => {
+  const browser = fixture(async () => ok([]));
+  const items = [{ itemid: 1, sold: 38 }, { itemid: 2, models: [], sold: 510, sold_30_days: 44 }];
+  await browser.message({ type: 'SSP_INGEST', payload: { data: { items } } });
+  await browser.message({ type: 'SSP_INGEST_ITEMS', items });
+  const rpc = browser.requests.filter(({ url }) => url.endsWith('/ingest_shopee_batch'));
+  assert.equal(rpc.length, 2);
+  for (const { init } of rpc) {
+    assert.deepEqual(JSON.parse(init.body).payload.items.map((item) => [
+      item.sold_30_days, item.historical_sold
+    ]), [[38, null], [44, 510]]);
+  }
+  const count = browser.requests.length;
+  await browser.message({ type: 'SSP_INGEST_ITEMS', items: [] });
+  assert.equal(browser.requests.length, count);
+});
+
+test('tracker leaves the local cache alone on HTTP, network or configuration failure', async () => {
+  const pins = { 1: { name: 'old', at: 1 }, 2: { name: 'recent', at: Date.now() } };
+  for (const [fetch, configured] of [
+    [async () => ({ ok: false }), true],
+    [async () => { throw Error('offline'); }, true],
+    [async () => assert.fail('unconfigured tracker fetched'), false]
+  ]) {
+    const browser = fixture(fetch, pins, configured);
+    await browser.message({ type: 'SSP_TRACK_LIST' });
+    assert.equal(browser.replies[0].items, null);
+    assert.deepEqual(browser.cache(), pins);
+    assert.deepEqual(browser.outgoing, []);
+  }
+  const browser = fixture(async () => ok([]), pins);
+  await browser.message({ type: 'SSP_TRACK_LIST' });
+  assert.deepEqual(browser.cache(), { 2: pins[2] });
+  assert.equal(browser.outgoing[0].item.itemid, '2');
+});
+
+test('a failed score batch cannot delete pins; a complete empty result can be reconciled', async () => {
+  const pins = { 101: { at: 1 } };
+  const ids = Array.from({ length: 101 }, (_, i) => i + 1);
+  for (const failingBatch of [async () => ({ ok: false }), async () => { throw Error('offline'); }]) {
+    let batch = 0;
+    const browser = fixture(() => ++batch === 1 ? ok([{ item_id: 1, sinal: 'OK' }]) : failingBatch(), pins);
+    await browser.message({ type: 'SSP_TRACK_SCORES', itemids: ids });
+    assert.equal(batch, 2);
+    assert.equal(browser.alerts.length, 1);
+    assert.deepEqual(browser.confirmations, []);
+    assert.deepEqual(browser.cache(), pins);
+    assert.deepEqual(browser.outgoing, []);
+  }
+  const browser = fixture(async () => ok([]), pins);
+  await browser.message({ type: 'SSP_TRACK_SCORES', itemids: ids });
+  assert.equal(browser.confirmations.length, 1);
+  assert.equal(browser.outgoing[0].item.tracked, false);
+  assert.deepEqual(browser.cache(), {});
+});
+
+test('tracker hydrates EAN and only includes it in upserts when known', async () => {
+  const browser = fixture(async (url, init) => {
+    if (init.method) return ok([]);
+    assert.match(url.searchParams.get('select'), /(?:^|,)ean(?:,|$)/);
+    return ok([{ item_id: 1, ean: '0123456789012' }]);
+  }, { 1: { at: 1 } });
+  await browser.message({ type: 'SSP_TRACK_LIST' });
+  assert.equal(browser.cache()[1].ean, '0123456789012');
+  await browser.message({ type: 'SSP_TRACK', item: { itemid: 1, tracked: true, ean: null } });
+  await browser.message({ type: 'SSP_TRACK', item: { itemid: 1, tracked: true, ean: '0123456789012' } });
+  assert.equal(Object.hasOwn(JSON.parse(browser.requests[1].init.body), 'ean'), false);
+  assert.equal(JSON.parse(browser.requests[2].init.body).ean, '0123456789012');
+});
+
+test('cleanup cannot remove an old pin synced after the score request began', async () => {
+  let completeScores;
+  const scores = new Promise((resolve) => { completeScores = resolve; });
+  const browser = fixture(async (url) => {
+    if (url.pathname.endsWith('/vw_breach_opportunities')) {
+      assert.equal(url.searchParams.get('item_id'), 'in.(1)');
+      return scores;
+    }
+    return ok([{ item_id: 1 }, { item_id: 2, created_at: new Date(1).toISOString() }]);
+  }, { 1: { at: 1 } });
+  await browser.message({ type: 'SSP_TRACK_SCORES', itemids: ['1'] });
+  await browser.message({ type: 'SSP_TRACK_LIST' });
+  assert.deepEqual(Object.keys(browser.cache()), ['1', '2']);
+  completeScores(ok([]));
+  await wait();
+  assert.deepEqual(Object.keys(browser.cache()), ['2']);
+  assert.deepEqual(browser.outgoing.map(({ item }) => item.itemid), ['1']);
+});

@@ -69,7 +69,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         type: 'SSP_TRACK_RESULT', items: list
       }))
       .catch(() => sendToTab(sender.tab && sender.tab.id, {
-        type: 'SSP_TRACK_RESULT', items: []
+        type: 'SSP_TRACK_RESULT', items: null
       }));
     return;
   }
@@ -87,12 +87,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'SSP_TRACK_SCORES') {
     // scores de oportunidade dos trackados — alimenta o "🧹 Limpar fracos"
-    fetchBreachScores(msg.itemids || [])
+    const itemids = msg.itemids || [];
+    fetchBreachScores(itemids)
       .then((scores) => sendToTab(sender.tab && sender.tab.id, {
-        type: 'SSP_TRACK_SCORES_RESULT', scores
+        type: 'SSP_TRACK_SCORES_RESULT', scores, itemids
       }))
       .catch(() => sendToTab(sender.tab && sender.tab.id, {
-        type: 'SSP_TRACK_SCORES_RESULT', scores: {}
+        type: 'SSP_TRACK_SCORES_RESULT', scores: null
       }));
     return;
   }
@@ -287,16 +288,6 @@ async function ingest(route, payload) {
   }
 }
 
-function extractForRpc(p) {
-  const data = (p && p.data) || p || {};
-  let list = [];
-  if (Array.isArray(data.items)) {
-    list = data.items.map((i) => i.item_basic || i);
-  } else if (data.item) {
-    list = [data.item];
-  } else if (data.itemid || data.item_id) {
-    list = [data];
-  }
 // PDP (item/get, pdp/get_pc) traz `sold` = acumulado total; listagens
 // trazem `sold` = mês. Realoca antes de gravar: acumulado vai pra
 // historical_sold, nunca pra sold_30_days.
@@ -314,6 +305,17 @@ function soldFields(i) {
   // `sold` aqui já é garantidamente mensal — pode fundir com s30
   return { sold_30_days: s30 != null ? s30 : sold, historical_sold: hist };
 }
+
+function extractForRpc(p) {
+  const data = (p && p.data) || p || {};
+  let list = [];
+  if (Array.isArray(data.items)) {
+    list = data.items.map((i) => i.item_basic || i);
+  } else if (data.item) {
+    list = [data.item];
+  } else if (data.itemid || data.item_id) {
+    list = [data];
+  }
 
   return list.filter((i) => i && (i.itemid || i.item_id)).map((i) => ({
     itemid: i.itemid || i.item_id,
@@ -412,7 +414,7 @@ async function syncTrack(item) {
         item_id: Number(item.itemid),
         shop_id: item.shopid ? Number(item.shopid) : null,
         name: item.name || null,
-        ean: item.ean || null,
+        ...(item.ean ? { ean: item.ean } : {}),
         updated_at: new Date().toISOString()
       })
     }).then((r) => {
@@ -428,20 +430,21 @@ async function syncTrack(item) {
 
 async function fetchTracked() {
   const c = await cfg();
-  if (!c.supabaseUrl || !c.supabaseKey) return [];
+  if (!c.supabaseUrl || !c.supabaseKey) return null;
   const r = await fetch(
-    `${c.supabaseUrl}/rest/v1/tracked_items?select=item_id,shop_id,name,created_at&order=created_at.desc`,
+    `${c.supabaseUrl}/rest/v1/tracked_items?select=item_id,shop_id,name,ean,created_at&order=created_at.desc`,
     { headers: { 'apikey': c.supabaseKey, 'Authorization': `Bearer ${c.supabaseKey}` } }
   );
-  if (!r.ok) return [];
+  if (!r.ok) return null;
   return r.json();
 }
 
 // GET com in.(...) estoura o limite de URL do PostgREST com ~300 ids —
 // divide em lotes de 100 e junta os resultados
-async function fetchInBatches(table, tail, ids, mapRow) {
+async function fetchInBatches(table, tail, ids, mapRow, requireComplete = false) {
   const c = await cfg();
-  if (!c.supabaseUrl || !c.supabaseKey || !ids.length) return {};
+  if (!ids.length) return {};
+  if (!c.supabaseUrl || !c.supabaseKey) return requireComplete ? null : {};
   const out = {};
   for (let i = 0; i < ids.length; i += 100) {
     const inList = ids.slice(i, i + 100).map(encodeURIComponent).join(',');
@@ -454,10 +457,13 @@ async function fetchInBatches(table, tail, ids, mapRow) {
       });
       if (!r.ok) {
         console.log(`[ShopeeSniper BG] ${table} → ${r.status}`);
+        if (requireComplete) return null;
         continue;
       }
       (await r.json()).forEach((row) => mapRow(row, out));
-    } catch (e) { /* lote falhou — os outros seguem */ }
+    } catch (e) {
+      if (requireComplete) return null;
+    }
   }
   return out;
 }
@@ -498,7 +504,8 @@ async function fetchBreachScores(ids) {
     'vw_breach_opportunities',
     'select=item_id,opportunity_score,sinal',
     ids,
-    (row, out) => { out[row.item_id] = row; }
+    (row, out) => { out[row.item_id] = row; },
+    true
   );
 }
 
