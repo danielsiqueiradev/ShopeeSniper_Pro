@@ -159,7 +159,13 @@ AS $$
     END
 $$;
 
-CREATE OR REPLACE FUNCTION ingest_shopee_batch(payload JSONB)
+DO $create_ingest$
+BEGIN
+IF to_regprocedure('ingest_shopee_batch(jsonb)') IS NOT NULL THEN
+    RETURN;
+END IF;
+
+CREATE FUNCTION ingest_shopee_batch(payload JSONB)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER               -- roda como owner: permite a extensão (anon)
@@ -290,6 +296,7 @@ BEGIN
     );
 END;
 $$;
+END $create_ingest$;
 
 -- ============================================================================
 -- RLS (Supabase): leitura pública opcional — ajuste conforme sua política
