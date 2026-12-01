@@ -201,6 +201,10 @@
 
   function n(v) { return (v == null || isNaN(v)) ? '—' : Number(v).toLocaleString('pt-BR'); }
 
+  function monthlySales(it) {
+    return it.sold_30_days ?? it.sold ?? it.snapshot_sold_30_days;
+  }
+
   function escapeHTML(value) {
     var entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
     return String(value).replace(/[&<>"']/g, function (c) { return entities[c]; });
@@ -328,12 +332,15 @@
       if (!rId) return;
       var key = String(rId);
       var cur = ratings.get(key) || [];
-      var seen = {};
-      cur.concat(rlist).forEach(function (r) {
+      var seen = new Set();
+      var unique = cur.concat(rlist).filter(function (r) {
+        if (!r) return false;
         var rk = r.rkey || (r.userid + ':' + (r.ctime || 0));
-        if (!seen[rk]) { seen[rk] = 1; cur.push(r); }
+        if (seen.has(rk)) return false;
+        seen.add(rk);
+        return true;
       });
-      ratings.set(key, cur);
+      ratings.set(key, unique);
     });
 
     schedulePaint();
@@ -502,7 +509,7 @@
     var shopsSeen = {};
     var pMin = null, pMax = null;
     arr.forEach(function (it) {
-      var s30 = it.sold || it.sold_30_days || 0;
+      var s30 = monthlySales(it) ?? 0;
       var price = it.price || it.price_min || 0;
       vol30 += s30;
       rev30 += s30 * price;
@@ -526,8 +533,8 @@
       stat('Itens', arr.length + (scoped ? '' : '*')) +
       stat('Vendedores', nSellers || '—') +
       stat('Repetidos', rep + '/' + arr.length) +
-      stat('Vol. 30d', n(vol30)) +
-      stat('Receita 30d', brl(rev30)) +
+      stat('Vol. 30d', escapeHTML(n(vol30))) +
+      stat('Receita 30d', escapeHTML(brl(rev30))) +
       stat('Faixa', pMin != null ? brl(pMin) + '–' + brl(pMax) : '—') +
       stat('Ticket médio', brl(priceN ? priceSum / priceN : 0)) +
       stat('Rating médio', ratN ? (ratSum / ratN).toFixed(2) + '★' : '—') +
@@ -822,12 +829,12 @@
   function passesFilters(it) {
     var ok = true;
     if (filters.rising) {
-      var s30 = it.sold || 0;
+      var s30 = monthlySales(it) ?? 0;
       ok = ok && (it.age_days != null && it.age_days < 90 && s30 / 30 > 3);
     }
     if (filters.weak) {
       var rating = (it.item_rating && it.item_rating.rating_star) || 5;
-      var sold = it.sold || 0;
+      var sold = monthlySales(it) ?? 0;
       ok = ok && (sold > 100 && (rating < 4.7 ||
                   (it.stock != null && it.stock < 10) || isIntl(it)));
     }
@@ -845,6 +852,7 @@
   // o usuário sai com a lista de candidatos já persistida no Supabase.
   // Cap de 15/varrida pra não inflar a lista com lixo em nicho grande.
   function autoTrackOpportunities() {
+    if (!trackerOn) return 0;
     var added = 0;
     var links = document.querySelectorAll('a[href*="-i."], a[href*="/product/"]');
     links.forEach(function (a) {
@@ -868,7 +876,7 @@
   // o mesmo critério do filtro 💎 — reaproveitado pelo auto-track
   // do 🔎 Varrer e pelo passesFilters
   function isOppCandidate(it) {
-    var s = it.sold || it.sold_30_days || 0;
+    var s = monthlySales(it) ?? 0;
     var pr = it.price || it.price_min || 0;
     if (!(s >= OPP.minSold && s <= OPP.maxSold &&
           pr >= OPP.minPrice && pr <= OPP.maxPrice)) return false;
@@ -895,7 +903,7 @@
     if (it.stock != null && it.stock < 10) w.meds++;
     // anúncio novo vendendo = demanda quente não consolidada (brecha
     // de timing — o líder ainda não travou o ranking do nicho)
-    var age = it.age_days, sold = it.sold || it.sold_30_days || 0;
+    var age = it.age_days, sold = monthlySales(it) ?? 0;
     if (age != null && age <= 60 && sold >= 300) w.fortes++;
     return w;
   }
@@ -907,7 +915,7 @@
     if (rat != null && rat < OPP.rating) chips.push('⭐ ' + rat.toFixed(1));
     if (isIntl(it)) chips.push('🌎 intl');
     if (it.stock != null && it.stock < 10) chips.push('📦 ' + it.stock + ' un.');
-    var sold = it.sold || it.sold_30_days || 0;
+    var sold = monthlySales(it) ?? 0;
     if (sold >= OPP.minSold && chips.length) chips.unshift('⚔️ entra');
     return chips;
   }
@@ -923,7 +931,7 @@
       if (!it) {
         // item só existe no DOM (nenhum payload cobriu) — cria stub
         // com o que o card mostra pra badge/topbar/ingest funcionarem
-        if (!fb.price && !fb.sold) return;
+        if (!fb.price && fb.sold == null) return;
         // pula linhas de preço/vendas/badge — o nome é a 1ª linha de
         // texto "normal" do card (alguns layouts trazem R$ antes)
         var lines = (card.innerText || '').split('\n')
@@ -965,7 +973,7 @@
       }
       // grava fallback de volta no map — a top bar agrega daqui
       if (!it.price && !it.price_min) it.price = fb.price;
-      if (!it.sold && !it.sold_30_days) it.sold = fb.sold;
+      if (it.sold == null && it.sold_30_days == null && fb.sold != null) it.sold = fb.sold;
       // estrela do card alimenta o filtro 💎 e o badge nos stubs
       if (!it.item_rating && fb.star) {
         it.item_rating = { rating_star: fb.star };
@@ -1016,7 +1024,7 @@
   // o item não foi capturado via API/SSR
   function domStats(card) {
     var t = card.innerText || '';
-    var price = 0, sold = 0, star = 0;
+    var price = 0, sold = null, star = 0;
     var pm = t.match(/R\$\s*([\d.]+,\d{2})/);
     if (pm) price = parseFloat(pm[1].replace(/\./g, '').replace(',', '.'));
     var sm = t.match(/(\d+(?:[.,]\d+)?)\s*(mil)?\+?\s*Vendido/i);
@@ -1033,7 +1041,7 @@
 
   function badgeHTML(it, fb) {
     fb = fb || { price: 0, sold: 0 };
-    var s30 = it.sold || it.sold_30_days || fb.sold || 0;
+    var s30 = monthlySales(it) ?? fb.sold ?? 0;
     var hist = it.historical_sold || 0;
     var price = it.price || it.price_min || fb.price || 0;
     var age = it.age_days;
@@ -1061,8 +1069,8 @@
     return '' +
       '<div class="ssp-row"><span>📅 ' + escapeHTML(it.created_date || '—') +
         (age != null ? ' (' + escapeHTML(age) + 'd)' : '') + '</span>' +
-      '<span>⚡ ' + vel30 + velLbl + ' vs ' + velLife + '/d</span></div>' +
-      '<div class="ssp-row"><span>💰 30d: ' + brl(rev30) + '</span>' +
+      '<span>⚡ ' + escapeHTML(vel30) + velLbl + ' vs ' + velLife + '/d</span></div>' +
+      '<div class="ssp-row"><span>💰 30d: ' + escapeHTML(brl(rev30)) + '</span>' +
       '<span>⭐ ' + starTxt + (rcount ? ' (' + n(rcount) + ')' : '') + '</span>' +
       '<span>📦 ' + n(it.stock) + ' un.</span></div>' +
       '<div class="ssp-row ssp-profit"><span>🧮 Pós-Shopee: ' + brl(gross) + '</span></div>' +
@@ -1164,27 +1172,29 @@
       // último snapshot do banco completa o que a PDP não expõe:
       // sold_30d, stock — preenche os spans do Plano de Entrada
       var s = msg.stats;
-      var it = items.get(String(msg.itemid));
+      var itemid = String(msg.itemid);
+      var it = items.get(itemid);
       if (!s) return;
       if (it) {
-        if (it.sold_30_days == null && s.sold_30_days != null)
-          it.sold_30_days = s.sold_30_days;
+        if (s.sold_30_days != null) it.snapshot_sold_30_days = s.sold_30_days;
         if (it.stock == null && s.stock != null) it.stock = s.stock;
         if (it.historical_sold == null && s.historical_sold != null)
           it.historical_sold = s.historical_sold;
       }
-      var vol = document.getElementById('ssp-pd-vol');
-      var rev = document.getElementById('ssp-pd-rev');
-      var stk = document.getElementById('ssp-pd-stock');
-      var vel = document.getElementById('ssp-pd-vel');
-      var vlf = document.getElementById('ssp-pd-vlife');
+      var drawer = document.getElementById('ssp-drawer');
+      if (!drawer || drawer.dataset.itemid !== itemid || currentPdpItemId() !== itemid) return;
+      var vol = drawer.querySelector('#ssp-pd-vol');
+      var rev = drawer.querySelector('#ssp-pd-rev');
+      var stk = drawer.querySelector('#ssp-pd-stock');
+      var vel = drawer.querySelector('#ssp-pd-vel');
+      var vlf = drawer.querySelector('#ssp-pd-vlife');
       var price = it ? (it.price || it.price_min || s.price || 0)
                      : (s.price || 0);
-      var s30 = s.sold_30_days || 0;
-      if (vol && s30) vol.textContent = n(s30);
-      if (rev && s30 && price) rev.textContent = brl(s30 * price);
+      var s30 = it ? monthlySales(it) : s.sold_30_days;
+      if (vol && s30 != null) vol.textContent = n(s30);
+      if (rev && s30 != null && price) rev.textContent = brl(s30 * price);
       if (stk && s.stock != null) stk.textContent = n(s.stock);
-      if (vel && s30) {
+      if (vel && s30 != null) {
         var age2 = it && it.age_days;
         var win2 = age2 != null ? Math.min(30, Math.max(age2, 1)) : 30;
         vel.textContent = (s30 / win2).toFixed(1);
@@ -1223,13 +1233,12 @@
 
   function maybeRenderDrawer() {
     var itemid = currentPdpItemId();
-    if (!itemid) {
-      var old = document.getElementById('ssp-drawer');
-      if (old) old.remove();
+    var drawer = document.getElementById('ssp-drawer');
+    var it = itemid && items.get(itemid);
+    if (!it) {
+      if (drawer) drawer.remove();
       return;
     }
-    var it = items.get(itemid);
-    if (!it) return; // espera o payload detalhado (item/get ou pdp/get_pc)
 
     if (it.historical_sold == null) {
       var hs = pdpSoldFromDom();
@@ -1257,7 +1266,6 @@
     var key = itemid + ':' + ((it.models || []).length) + ':' +
               ((ratings.get(itemid) || []).length) + ':' +
               (trackerOn ? '1' : '0') + ':' + (isTracked(itemid) ? 't' : '');
-    var drawer = document.getElementById('ssp-drawer');
     if (drawer && drawer.dataset.key === key) return;
 
     if (!drawer) {
@@ -1267,6 +1275,7 @@
       document.body.appendChild(drawer);
     }
     drawer.dataset.key = key;
+    drawer.dataset.itemid = itemid;
     drawer.innerHTML =
       '<div class="ssp-drawer-head">🎯 ShopeeSniper <span>' +
         // tracker pausado: esconde o botão, exceto se já trackado
@@ -1299,6 +1308,7 @@
     safeSend({ type: 'SSP_DELTA', itemid: itemid });
     safeSend({ type: 'SSP_ITEM_STATS', itemid: itemid });
     setTimeout(function () {
+      if (drawer.dataset.itemid !== itemid) return;
       var d = drawer.querySelector('.ssp-delta-pdp');
       if (d && d.innerText.indexOf('carregando') !== -1) {
         d.innerHTML = '<span>📈 24h: —</span>';
@@ -1415,7 +1425,7 @@
   function entryPlanHTML(it, itemid) {
     var shop = shops.get(String(it.shopid)) || {};
     var price = it.price || it.price_min || 0;
-    var sold = it.sold || it.sold_30_days || 0;
+    var sold = monthlySales(it);
     var rating = (it.item_rating || {}).rating_star;
     var rc = (it.item_rating || {}).rating_count;
     var rcount = Array.isArray(rc)
@@ -1501,7 +1511,7 @@
     var age = it.age_days;
     var win = age != null ? Math.min(30, Math.max(age, 1)) : 30;
     var hist = it.historical_sold || 0;
-    var vel30 = sold ? (sold / win).toFixed(1) : null;
+    var vel30 = sold != null ? (sold / win).toFixed(1) : null;
     var velLife = age ? (hist / Math.max(age, 1)).toFixed(1) : null;
     var econ = price
       ? '<div class="ssp-grid">' +
@@ -1513,13 +1523,13 @@
           (rcount ? ' (' + n(rcount) + ')' : '') + '</span>' +
         '<span>📦 <b id="ssp-pd-stock">' +
           (it.stock != null ? n(it.stock) : '—') + '</b> un.</span>' +
-        '<span>⚡ <b id="ssp-pd-vel">' + (vel30 || '—') + '</b>/d (' +
+        '<span>⚡ <b id="ssp-pd-vel">' + escapeHTML(vel30 || '—') + '</b>/d (' +
           win + 'd) vs <b id="ssp-pd-vlife">' + (velLife || '—') +
           '</b>/d</span>' +
         '<span>Vol. 30d: <b id="ssp-pd-vol">' +
-          (sold ? n(sold) : '—') + '</b></span>' +
+          (sold != null ? escapeHTML(n(sold)) : '—') + '</b></span>' +
         '<span>Receita 30d: <b id="ssp-pd-rev">' +
-          (sold ? brl(sold * price) : '—') + '</b></span>' +
+          (sold != null ? escapeHTML(brl(sold * price)) : '—') + '</b></span>' +
         '</div>' +
         '<div class="ssp-row ssp-delta ssp-delta-pdp" data-itemid="' +
           escapeHTML(itemid) + '"><span>📈 24h: <i>carregando…</i></span></div>' +
@@ -1632,7 +1642,7 @@
     var rows = Array.from(items.values()).map(function (it) {
       var rating = (it.item_rating && it.item_rating.rating_star) || '';
       return [it.itemid, it.shopid, '"' + String(it.name || '').replace(/"/g, '""') + '"',
-        it.price || it.price_min || '', it.sold || '', it.historical_sold || '',
+        it.price || it.price_min || '', monthlySales(it) ?? '', it.historical_sold || '',
         it.stock != null ? it.stock : '', it.created_date || '', it.age_days != null ? it.age_days : '',
         rating, isTracked(it.itemid || it.item_id) ? 1 : 0].join(';');
     }).join('\n');

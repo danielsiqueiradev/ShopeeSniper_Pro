@@ -1,0 +1,196 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const { runInNewContext } = require('node:vm');
+
+const source = readFileSync(path.join(__dirname, '../src/content_overlay.js'), 'utf8');
+const overlay = source.replace(/\}\)\(\);\s*$/, `
+  globalThis.state = { autoTrackOpportunities, decorateVisibleCards, exportCSV, isOppCandidate,
+    items, maybeRenderDrawer, ratings, refreshTopBar };
+})();`);
+const product = (id) => 'https://fixture.invalid/product/1/' + id;
+
+function fixture(paused = false) {
+  let receive, reply, drawer, csv;
+  const messages = [], fields = new Map();
+  const links = [{ href: product(2) }];
+  const location = { href: product(2) };
+  const bar = { querySelector: () => ({}) };
+  const ctx = {
+    console: { log() {}, warn() {} },
+    Blob,
+    URL: { createObjectURL: (blob) => { csv = blob; return 'blob:fixture'; }, revokeObjectURL() {} },
+    location,
+    window: { addEventListener: (_type, fn) => { receive = fn; } },
+    localStorage: { getItem: (key) => key === 'ssp_tracker_on' && paused ? '0' : null, setItem() {} },
+    document: {
+      documentElement: {},
+      body: { innerText: '', appendChild: (node) => { drawer = node; } },
+      getElementById: (id) => id === 'ssp-drawer' ? drawer : id === 'ssp-topbar' ? bar : null,
+      querySelectorAll: (selector) => selector.startsWith('a[') ? links : [],
+      createElement: (tag) => tag === 'a' ? { click() {} } : {
+        dataset: {},
+        querySelector: (selector) => fields.get(selector) || {},
+        querySelectorAll: () => [],
+        remove: () => { drawer = undefined; }
+      }
+    },
+    chrome: { runtime: {
+      onMessage: { addListener: (fn) => { reply = fn; } },
+      sendMessage: (msg) => messages.push(msg)
+    } },
+    MutationObserver: class { observe() {} },
+    setInterval() {}, setTimeout() {}
+  };
+  runInNewContext(overlay, ctx);
+  messages.length = 0;
+  return {
+    ...ctx.state, location, messages, reply, fields, links, bar,
+    receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
+    drawer: () => drawer, csv: () => csv.text()
+  };
+}
+
+test('repeated rating payloads keep one entry per review key', () => {
+  const browser = fixture();
+  const a = { itemid: 2, rating_star: 1, comment: 'rasgou', rkey: 'a' };
+  const b = { itemid: 2, rating_star: 2, comment: 'atrasou', userid: 3, ctime: 5 };
+  browser.receive({ data: { ratings: [] } });
+  assert.equal(browser.ratings.size, 0);
+  browser.receive({ data: { ratings: [a] } });
+  browser.receive({ data: { ratings: [a, null, b, b] } });
+  assert.deepEqual(Array.from(browser.ratings.get('2')), [a, b]);
+});
+
+test('drawer disappears during navigation without a payload and ignores other items’ stats', () => {
+  const browser = fixture();
+  browser.items.set('2', { itemid: 2, price: 20 });
+  browser.maybeRenderDrawer();
+  assert.equal(browser.drawer().dataset.itemid, '2');
+  const stock = { textContent: '—' };
+  browser.fields.set('#ssp-pd-stock', stock);
+  browser.location.href = product(3);
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 2, stats: { stock: 15 } });
+  assert.equal(stock.textContent, '—');
+  browser.maybeRenderDrawer();
+  assert.equal(browser.drawer(), undefined);
+
+  browser.items.set('3', { itemid: 3, price: 30 });
+  browser.maybeRenderDrawer();
+  assert.equal(browser.drawer().dataset.itemid, '3');
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 2, stats: { stock: 30 } });
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 3, stats: null });
+  assert.equal(stock.textContent, '—');
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 3, stats: { stock: 12 } });
+  assert.equal(stock.textContent, '12');
+});
+
+test('paused tracker does not pin eligible products automatically', () => {
+  const productData = { itemid: 2, shopid: 1, name: 'Fixture', price: 30, sold: 42,
+    item_rating: { rating_star: 4.3 } };
+  const paused = fixture(true);
+  paused.items.set('2', productData);
+  assert.equal(paused.autoTrackOpportunities(), 0);
+  assert.deepEqual(paused.messages, []);
+
+  const enabled = fixture();
+  assert.equal(enabled.autoTrackOpportunities(), 0);
+  enabled.items.set('2', productData);
+  assert.equal(enabled.autoTrackOpportunities(), 1);
+  assert.equal(enabled.messages[0].item.itemid, '2');
+});
+
+test('CSV exports monthly sales, falling back to sold while preserving zero and missing values', async () => {
+  const browser = fixture();
+  browser.items.set('1', { itemid: 1, sold_30_days: 0, sold: 99 });
+  browser.items.set('2', { itemid: 2, sold_30_days: 23 });
+  browser.items.set('3', { itemid: 3, sold: 15 });
+  browser.items.set('4', { itemid: 4, historical_sold: 100 });
+  browser.exportCSV();
+  const [header, ...rows] = (await browser.csv()).split('\n');
+  const col = header.split(';').indexOf('vendidos_30d');
+  assert.notEqual(col, -1);
+  assert.deepEqual(rows.map((row) => row.split(';')[col]), ['0', '23', '15', '']);
+});
+
+test('CSV prefers passive sales to the PDP snapshot regardless of arrival order', async () => {
+  const browser = fixture();
+  const capture = (id, sold) => browser.receive({ data: { item: { itemid: id, sold } } });
+  const snapshot = (id) => browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: id,
+    stats: { sold_30_days: 10 } });
+  capture(1, 20);
+  snapshot(1);
+  capture(2);
+  snapshot(2);
+  capture(2, 30);
+  capture(3);
+  snapshot(3);
+  browser.exportCSV();
+  const rows = (await browser.csv()).split('\n').slice(1);
+  assert.deepEqual(rows.map((row) => row.split(';')[4]), ['20', '30', '10']);
+});
+
+test('CSV leaves price-only DOM sales blank but keeps an explicit zero', async () => {
+  const browser = fixture();
+  const card = (id, innerText) => ({
+    href: product(id), innerText, closest: () => null, matches: () => true,
+    querySelector: (selector) => selector === '.ssp-badge' ? {} : null,
+    classList: { remove() {} }
+  });
+  browser.links.splice(0, 1,
+    card(1, 'Fixture\nR$ 20,00'),
+    card(2, 'Fixture\n0 Vendidos'),
+    card(3, 'Fixture\n7 Vendidos'),
+    card(4, 'Fixture\n5 Vendidos'));
+  browser.items.set('4', { itemid: 4, sold_30_days: 0 });
+  browser.decorateVisibleCards();
+  browser.exportCSV();
+  const sales = Object.fromEntries((await browser.csv()).split('\n').slice(1).map((row) => {
+    const columns = row.split(';');
+    return [columns[0], columns[4]];
+  }));
+  assert.deepEqual(sales, { 1: '', 2: '0', 3: '7', 4: '0' });
+});
+
+test('search volume and opportunity eligibility use the fallback loaded on a PDP', () => {
+  const browser = fixture();
+  const item = { itemid: 2, shopid: 1, price: 20, item_rating: { rating_star: 4.3 } };
+  browser.items.set('2', item);
+  assert.equal(browser.isOppCandidate(item), false);
+  browser.maybeRenderDrawer();
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 2, stats: { sold_30_days: 45 } });
+
+  browser.location.href = 'https://fixture.invalid/search';
+  browser.links.push(...[3, 4, 5].map((id) => ({ href: product(id) })));
+  browser.refreshTopBar();
+  assert.match(browser.bar.innerHTML, /<b>45<\/b><i>Vol\. 30d<\/i>/);
+  assert.equal(browser.isOppCandidate(item), true);
+
+  browser.receive({ data: { item: { itemid: 2, sold: 0 } } });
+  browser.refreshTopBar();
+  assert.match(browser.bar.innerHTML, /<b>0<\/b><i>Vol\. 30d<\/i>/);
+  assert.equal(browser.isOppCandidate(item), false);
+});
+
+test('PDP renders measured zero in volume, revenue and pace instead of the older snapshot', () => {
+  const browser = fixture();
+  browser.items.set('2', { itemid: 2, price: 20, sold: 0 });
+  browser.maybeRenderDrawer();
+  const expected = { vol: '0', rev: 'R$ 0,00', vel: '0.0' };
+  for (const [field, value] of Object.entries(expected)) {
+    assert.ok(browser.drawer().innerHTML.includes('id="ssp-pd-' + field + '">' + value + '</b>'));
+    browser.fields.set('#ssp-pd-' + field, { textContent: '—' });
+  }
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 2, stats: { sold_30_days: 45 } });
+  for (const [field, value] of Object.entries(expected)) {
+    assert.equal(browser.fields.get('#ssp-pd-' + field).textContent, value);
+  }
+
+  browser.location.href = product(3);
+  browser.items.set('3', { itemid: 3, price: 20 });
+  browser.maybeRenderDrawer();
+  for (const field of Object.keys(expected)) {
+    assert.ok(browser.drawer().innerHTML.includes('id="ssp-pd-' + field + '">—</b>'));
+  }
+});
