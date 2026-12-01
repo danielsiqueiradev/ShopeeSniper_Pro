@@ -128,7 +128,7 @@ function sendToTab(tabId, message) {
   if (tabId) chrome.tabs.sendMessage(tabId, message).catch(() => {});
 }
 
-// ---- varredura em background: o dashboard manda a fila de PDPs e o
+// ---- varredura em background: o dashboard manda a fila de páginas e o
 // SW dirige UMA aba inativa pelas URLs — roda com o navegador todo em
 // segundo plano, sem depender de página visível aberta
 const SWEEP_KEY = 'ssp_sweep';
@@ -199,13 +199,19 @@ function isSweepUrl(value) {
   } catch (e) { return false; }
 }
 
-async function sweepStart(requested) {
+function isSweepSearchUrl(value) {
+  if (!isSweepUrl(value)) return false;
+  const url = new URL(value);
+  return url.pathname === '/search' && Boolean(url.searchParams.get('keyword')?.trim());
+}
+
+async function sweepStart(requested, isAllowed = isSweepUrl, limit = 100) {
   const current = await sweepUrls();
   if (current.length) {
     await ensureSweepAlarm();
     return current;
   }
-  const urls = [...new Set(requested.filter(isSweepUrl))].slice(0, 100);
+  const urls = [...new Set(requested.filter(isAllowed))].slice(0, limit);
   if (!urls.length) return urls;
   await ensureSweepAlarm();
   await chrome.storage.local.set({ [SWEEP_KEY]: urls });
@@ -227,6 +233,8 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
   let work;
   if (msg.type === 'SSP_SWEEP' && Array.isArray(msg.urls)) {
     work = () => sweepStart(msg.urls);
+  } else if (msg.type === 'SSP_SWEEP_SEARCH' && Array.isArray(msg.urls)) {
+    work = () => sweepStart(msg.urls, isSweepSearchUrl, 20);
   } else if (msg.type === 'SSP_SWEEP_STATUS') {
     work = sweepUrls;
   } else {

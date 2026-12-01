@@ -12,7 +12,7 @@ const overlay = source.replace(/\}\)\(\);\s*$/, `
 const product = (id) => 'https://fixture.invalid/product/1/' + id;
 
 function fixture(paused = false) {
-  let receive, reply, drawer, csv;
+  let receive, reply, drawer, csv, flush;
   const messages = [], fields = new Map();
   const links = [{ href: product(2) }];
   const location = { href: product(2) };
@@ -41,12 +41,12 @@ function fixture(paused = false) {
       sendMessage: (msg) => messages.push(msg)
     } },
     MutationObserver: class { observe() {} },
-    setInterval() {}, setTimeout() {}
+    setInterval(fn, delay) { if (delay === 5000) flush = fn; }, setTimeout() {}
   };
   runInNewContext(overlay, ctx);
   messages.length = 0;
   return {
-    ...ctx.state, location, messages, reply, fields, links, bar,
+    ...ctx.state, location, messages, reply, fields, links, bar, flush,
     receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
     drawer: () => drawer, csv: () => csv.text()
   };
@@ -131,7 +131,7 @@ test('CSV prefers passive sales to the PDP snapshot regardless of arrival order'
   assert.deepEqual(rows.map((row) => row.split(';')[4]), ['20', '30', '10']);
 });
 
-test('CSV leaves price-only DOM sales blank but keeps an explicit zero', async () => {
+test('unqualified DOM sold counts are not queued or exported as monthly sales', async () => {
   const browser = fixture();
   const card = (id, innerText) => ({
     href: product(id), innerText, closest: () => null, matches: () => true,
@@ -142,7 +142,8 @@ test('CSV leaves price-only DOM sales blank but keeps an explicit zero', async (
     card(1, 'Fixture\nR$ 20,00'),
     card(2, 'Fixture\n0 Vendidos'),
     card(3, 'Fixture\n7 Vendidos'),
-    card(4, 'Fixture\n5 Vendidos'));
+    card(4, 'Fixture\n5 Vendidos'),
+    card(5, 'Fixture\nR$ 20,00\n10mil+ Vendidos'));
   browser.items.set('4', { itemid: 4, sold_30_days: 0 });
   browser.decorateVisibleCards();
   browser.exportCSV();
@@ -150,7 +151,12 @@ test('CSV leaves price-only DOM sales blank but keeps an explicit zero', async (
     const columns = row.split(';');
     return [columns[0], columns[4]];
   }));
-  assert.deepEqual(sales, { 1: '', 2: '0', 3: '7', 4: '0' });
+  assert.deepEqual(sales, { 1: '', 2: '', 3: '', 4: '0', 5: '' });
+  browser.flush();
+  const batch = browser.messages.find((msg) => msg.type === 'SSP_INGEST_ITEMS');
+  assert.deepEqual(Array.from(batch.items, (item) => [String(item.itemid), item.sold, item.sold_30_days]),
+    [['1', undefined, undefined], ['2', undefined, undefined], ['3', undefined, undefined],
+      ['4', undefined, 0], ['5', undefined, undefined]]);
 });
 
 test('search volume and opportunity eligibility use the fallback loaded on a PDP', () => {

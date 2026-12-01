@@ -153,3 +153,55 @@ test('dashboard queue status cannot mark items as saved; only the database date-
   await ctx.refreshSweepStatus();
   assert.equal(ctx.sweepSaved.size, 0);
 });
+
+test('monthly sweep visits only keyword search pages, one per alarm, with a limit of 20', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const searches = Array.from({ length: 21 }, (_, i) => 'https://shopee.com.br/search?keyword=item' + i);
+  const result = await browser.message({
+    type: 'SSP_SWEEP_SEARCH',
+    urls: [first, 'https://shopee.com.br/search?keyword=', 'https://example.com/search?keyword=x',
+      searches[0], ...searches]
+  });
+  assert.deepEqual(Array.from(result.urls), searches.slice(0, 20));
+  assert.deepEqual(browser.visits, searches.slice(0, 1));
+  assert.equal((await browser.tick()).queued, 19);
+  assert.deepEqual(browser.visits, searches.slice(0, 2));
+  assert.equal(browser.tabs.size, 1);
+});
+
+test('dashboard groups tracked keywords and reports measured monthly coverage from snapshots', async () => {
+  const state = {
+    trk: [
+      { item_id: 10, name: '  Squishy Taba  ' }, { item_id: 20, name: 'SQUISHY TABA' },
+      { item_id: 30 }, { item_id: 40, name: 'Já medido' }, { item_id: 50 }
+    ],
+    prods: { 30: { name: 'Açúcar & Mel' } }, sel: {}
+  };
+  const progress = {};
+  const sent = [];
+  const search = 'https://shopee.com.br/search?keyword=squishy%20taba';
+  const ctx = {
+    state, setInterval: () => {},
+    $: () => progress, renderTracked: () => {},
+    chrome: { runtime: { sendMessage: (_id, msg, cb) => {
+      sent.push(msg);
+      cb({ ok: true, queued: 1, urls: [search] });
+    } } },
+    sbIn: async (query) => {
+      assert.match(query, /select=item_id,sold_30_days/);
+      return [{ item_id: 10, sold_30_days: null }, { item_id: 40, sold_30_days: 0 }];
+    }
+  };
+  runInNewContext(dashboardSweep, ctx);
+  await ctx.refreshSweepStatus();
+  assert.match(progress.textContent, /1 buscas na fila/);
+  assert.match(progress.textContent, /1\/5 com vendas 30d hoje/);
+  assert.deepEqual(Array.from(ctx.sweepSearchUrls()), [
+    search, 'https://shopee.com.br/search?keyword=a%C3%A7%C3%BAcar%20%26%20mel'
+  ]);
+  state.sel = { 20: true };
+  await ctx.sweepStart(ctx.sweepSearchUrls(), true);
+  const start = sent.find((msg) => msg.type === 'SSP_SWEEP_SEARCH');
+  assert.deepEqual(Array.from(start.urls), [search]);
+});
