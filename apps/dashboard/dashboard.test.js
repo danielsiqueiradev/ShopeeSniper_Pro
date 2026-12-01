@@ -1,0 +1,78 @@
+const { strict: assert } = require('node:assert');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { test } = require('node:test');
+const { Script, runInNewContext } = require('node:vm');
+
+const script = readFileSync(join(__dirname, 'index.html'), 'utf8')
+  .split('<script>')[1].split('</script>')[0];
+
+function dashboard(fetch) {
+  const nodes = new Map();
+  function node(selector) {
+    if (!nodes.has(selector)) nodes.set(selector, { value: '' });
+    return nodes.get(selector);
+  }
+  class TestDate extends Date {
+    static now() { return Date.parse('2026-01-15T12:00:00Z'); }
+  }
+  const app = runInNewContext(
+    script.split('// ---------- UI ----------')[0] +
+      'return { sb, state, itemInfo, renderTracked }; })();',
+    {
+      Date: TestDate, fetch, setInterval() {},
+      document: { querySelector: node, querySelectorAll: () => [] }
+    }
+  );
+  return { ...app, node };
+}
+
+test('the full inline script parses', () => {
+  assert.doesNotThrow(() => new Script(script));
+});
+
+test('empty PostgREST success is not a JSON error; JSON reads still work', async () => {
+  const requests = [];
+  const app = dashboard(async (_url, opts) => {
+    requests.push(opts);
+    return opts.method === 'POST'
+      ? new Response(null, { status: 201 })
+      : new Response('[{"item_id":1}]');
+  });
+  assert.equal(await app.sb('/tracked_items', { method: 'POST', body: '{}' }), null);
+  assert.equal(requests[0].headers['Content-Type'], 'application/json');
+  assert.equal((await app.sb('/tracked_items'))[0].item_id, 1);
+});
+
+test('weekly sales use lifetime deltas, but 30-day sales never use the lifetime total', () => {
+  const { state, itemInfo } = dashboard();
+  state.snaps[1] = [
+    { snapshot_date: '2026-01-15', historical_sold: 1050, sold_30_days: null, price: 50 },
+    { snapshot_date: '2026-01-08', historical_sold: 1020, sold_30_days: 85 },
+    { snapshot_date: '2026-01-01', historical_sold: 1000, sold_30_days: 100 }
+  ];
+  const track = { item_id: 1 };
+  const info = itemInfo(track);
+  assert.equal(info.vendidos, null);
+  assert.equal(info.receita, null);
+  assert.equal(info.delta7, 30);
+  assert.equal(info.wow, 50);
+  state.snaps[1][0].sold_30_days = 0;
+  assert.equal(itemInfo(track).receita, 0);
+  state.snaps[1][0].historical_sold = 7;
+  assert.equal(itemInfo(track).delta7, null);
+  assert.equal(itemInfo(track).wow, null);
+});
+
+test('tracked items with a zero cost still render profit and show names as text', () => {
+  const app = dashboard();
+  app.node('#f-group').value = 'none';
+  app.state.trk = [{ item_id: 1, shop_id: 2, name: 'Jogo <b> & "kit"' }];
+  app.state.snaps[1] = [{ price: 50 }];
+  app.state.costs[1] = { unit_cost: 0 };
+  app.renderTracked();
+  const markup = app.node('#tbl-tracked tbody').innerHTML;
+  assert.match(markup, /Jogo &lt;b&gt; &amp; &quot;kit&quot;/);
+  assert.match(markup, /R\$ 36,00/);
+  assert.doesNotMatch(markup, /ROI|sem custo/);
+});
