@@ -312,12 +312,15 @@
       if (!rId) return;
       var key = String(rId);
       var cur = ratings.get(key) || [];
-      var seen = {};
-      cur.concat(rlist).forEach(function (r) {
+      var seen = new Set();
+      var unique = cur.concat(rlist).filter(function (r) {
+        if (!r) return false;
         var rk = r.rkey || (r.userid + ':' + (r.ctime || 0));
-        if (!seen[rk]) { seen[rk] = 1; cur.push(r); }
+        if (seen.has(rk)) return false;
+        seen.add(rk);
+        return true;
       });
-      ratings.set(key, cur);
+      ratings.set(key, unique);
     });
 
     schedulePaint();
@@ -828,6 +831,7 @@
   // o usuário sai com a lista de candidatos já persistida no Supabase.
   // Cap de 15/varrida pra não inflar a lista com lixo em nicho grande.
   function autoTrackOpportunities() {
+    if (!trackerOn) return 0;
     var added = 0;
     var links = document.querySelectorAll('a[href*="-i."], a[href*="/product/"]');
     links.forEach(function (a) {
@@ -1145,7 +1149,8 @@
       // último snapshot do banco completa o que a PDP não expõe:
       // sold_30d, stock — preenche os spans do Plano de Entrada
       var s = msg.stats;
-      var it = items.get(String(msg.itemid));
+      var itemid = String(msg.itemid);
+      var it = items.get(itemid);
       if (!s) return;
       if (it) {
         if (it.sold_30_days == null && s.sold_30_days != null)
@@ -1154,11 +1159,13 @@
         if (it.historical_sold == null && s.historical_sold != null)
           it.historical_sold = s.historical_sold;
       }
-      var vol = document.getElementById('ssp-pd-vol');
-      var rev = document.getElementById('ssp-pd-rev');
-      var stk = document.getElementById('ssp-pd-stock');
-      var vel = document.getElementById('ssp-pd-vel');
-      var vlf = document.getElementById('ssp-pd-vlife');
+      var drawer = document.getElementById('ssp-drawer');
+      if (!drawer || drawer.dataset.itemid !== itemid || currentPdpItemId() !== itemid) return;
+      var vol = drawer.querySelector('#ssp-pd-vol');
+      var rev = drawer.querySelector('#ssp-pd-rev');
+      var stk = drawer.querySelector('#ssp-pd-stock');
+      var vel = drawer.querySelector('#ssp-pd-vel');
+      var vlf = drawer.querySelector('#ssp-pd-vlife');
       var price = it ? (it.price || it.price_min || s.price || 0)
                      : (s.price || 0);
       var s30 = s.sold_30_days || 0;
@@ -1204,13 +1211,12 @@
 
   function maybeRenderDrawer() {
     var itemid = currentPdpItemId();
-    if (!itemid) {
-      var old = document.getElementById('ssp-drawer');
-      if (old) old.remove();
+    var drawer = document.getElementById('ssp-drawer');
+    var it = itemid && items.get(itemid);
+    if (!it) {
+      if (drawer) drawer.remove();
       return;
     }
-    var it = items.get(itemid);
-    if (!it) return; // espera o payload detalhado (item/get ou pdp/get_pc)
 
     if (it.historical_sold == null) {
       var hs = pdpSoldFromDom();
@@ -1238,7 +1244,6 @@
     var key = itemid + ':' + ((it.models || []).length) + ':' +
               ((ratings.get(itemid) || []).length) + ':' +
               (trackerOn ? '1' : '0') + ':' + (isTracked(itemid) ? 't' : '');
-    var drawer = document.getElementById('ssp-drawer');
     if (drawer && drawer.dataset.key === key) return;
 
     if (!drawer) {
@@ -1248,6 +1253,7 @@
       document.body.appendChild(drawer);
     }
     drawer.dataset.key = key;
+    drawer.dataset.itemid = itemid;
     drawer.innerHTML =
       '<div class="ssp-drawer-head">🎯 ShopeeSniper <span>' +
         // tracker pausado: esconde o botão, exceto se já trackado
@@ -1280,6 +1286,7 @@
     safeSend({ type: 'SSP_DELTA', itemid: itemid });
     safeSend({ type: 'SSP_ITEM_STATS', itemid: itemid });
     setTimeout(function () {
+      if (drawer.dataset.itemid !== itemid) return;
       var d = drawer.querySelector('.ssp-delta-pdp');
       if (d && d.innerText.indexOf('carregando') !== -1) {
         d.innerHTML = '<span>📈 24h: —</span>';
@@ -1604,7 +1611,7 @@
     var rows = Array.from(items.values()).map(function (it) {
       var rating = (it.item_rating && it.item_rating.rating_star) || '';
       return [it.itemid, it.shopid, '"' + String(it.name || '').replace(/"/g, '""') + '"',
-        it.price || it.price_min || '', it.sold || '', it.historical_sold || '',
+        it.price || it.price_min || '', it.sold_30_days ?? it.sold ?? '', it.historical_sold || '',
         it.stock != null ? it.stock : '', it.created_date || '', it.age_days != null ? it.age_days : '',
         rating, isTracked(it.itemid || it.item_id) ? 1 : 0].join(';');
     }).join('\n');

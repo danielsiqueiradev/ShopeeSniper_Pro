@@ -1,0 +1,113 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const { runInNewContext } = require('node:vm');
+
+const source = readFileSync(path.join(__dirname, '../src/content_overlay.js'), 'utf8');
+const overlay = source.replace(/\}\)\(\);\s*$/, `
+  globalThis.state = { autoTrackOpportunities, exportCSV, items, maybeRenderDrawer, ratings };
+})();`);
+const product = (id) => 'https://fixture.invalid/product/1/' + id;
+
+function fixture(paused = false) {
+  let receive, reply, drawer, csv;
+  const messages = [], fields = new Map();
+  const links = [{ href: product(2) }];
+  const location = { href: product(2) };
+  const ctx = {
+    console: { log() {}, warn() {} },
+    Blob,
+    URL: { createObjectURL: (blob) => { csv = blob; return 'blob:fixture'; }, revokeObjectURL() {} },
+    location,
+    window: { addEventListener: (_type, fn) => { receive = fn; } },
+    localStorage: { getItem: (key) => key === 'ssp_tracker_on' && paused ? '0' : null, setItem() {} },
+    document: {
+      documentElement: {},
+      body: { innerText: '', appendChild: (node) => { drawer = node; } },
+      getElementById: (id) => id === 'ssp-drawer' ? drawer : null,
+      querySelectorAll: (selector) => selector.startsWith('a[') ? links : [],
+      createElement: (tag) => tag === 'a' ? { click() {} } : {
+        dataset: {},
+        querySelector: (selector) => fields.get(selector) || {},
+        querySelectorAll: () => [],
+        remove: () => { drawer = undefined; }
+      }
+    },
+    chrome: { runtime: {
+      onMessage: { addListener: (fn) => { reply = fn; } },
+      sendMessage: (msg) => messages.push(msg)
+    } },
+    MutationObserver: class { observe() {} },
+    setInterval() {}, setTimeout() {}
+  };
+  runInNewContext(overlay, ctx);
+  messages.length = 0;
+  return {
+    ...ctx.state, location, messages, reply, fields,
+    receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
+    drawer: () => drawer, csv: () => csv.text()
+  };
+}
+
+test('repeated rating payloads keep one entry per review key', () => {
+  const browser = fixture();
+  const a = { itemid: 2, rating_star: 1, comment: 'rasgou', rkey: 'a' };
+  const b = { itemid: 2, rating_star: 2, comment: 'atrasou', userid: 3, ctime: 5 };
+  browser.receive({ data: { ratings: [] } });
+  assert.equal(browser.ratings.size, 0);
+  browser.receive({ data: { ratings: [a] } });
+  browser.receive({ data: { ratings: [a, null, b, b] } });
+  assert.deepEqual(Array.from(browser.ratings.get('2')), [a, b]);
+});
+
+test('drawer disappears during navigation without a payload and ignores other items’ stats', () => {
+  const browser = fixture();
+  browser.items.set('2', { itemid: 2, price: 20 });
+  browser.maybeRenderDrawer();
+  assert.equal(browser.drawer().dataset.itemid, '2');
+  const stock = { textContent: '—' };
+  browser.fields.set('#ssp-pd-stock', stock);
+  browser.location.href = product(3);
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 2, stats: { stock: 15 } });
+  assert.equal(stock.textContent, '—');
+  browser.maybeRenderDrawer();
+  assert.equal(browser.drawer(), undefined);
+
+  browser.items.set('3', { itemid: 3, price: 30 });
+  browser.maybeRenderDrawer();
+  assert.equal(browser.drawer().dataset.itemid, '3');
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 2, stats: { stock: 30 } });
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 3, stats: null });
+  assert.equal(stock.textContent, '—');
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 3, stats: { stock: 12 } });
+  assert.equal(stock.textContent, '12');
+});
+
+test('paused tracker does not pin eligible products automatically', () => {
+  const productData = { itemid: 2, shopid: 1, name: 'Fixture', price: 30, sold: 42,
+    item_rating: { rating_star: 4.3 } };
+  const paused = fixture(true);
+  paused.items.set('2', productData);
+  assert.equal(paused.autoTrackOpportunities(), 0);
+  assert.deepEqual(paused.messages, []);
+
+  const enabled = fixture();
+  assert.equal(enabled.autoTrackOpportunities(), 0);
+  enabled.items.set('2', productData);
+  assert.equal(enabled.autoTrackOpportunities(), 1);
+  assert.equal(enabled.messages[0].item.itemid, '2');
+});
+
+test('CSV exports monthly sales, falling back to sold while preserving zero and missing values', async () => {
+  const browser = fixture();
+  browser.items.set('1', { itemid: 1, sold_30_days: 0, sold: 99 });
+  browser.items.set('2', { itemid: 2, sold_30_days: 23 });
+  browser.items.set('3', { itemid: 3, sold: 15 });
+  browser.items.set('4', { itemid: 4, historical_sold: 100 });
+  browser.exportCSV();
+  const [header, ...rows] = (await browser.csv()).split('\n');
+  const col = header.split(';').indexOf('vendidos_30d');
+  assert.notEqual(col, -1);
+  assert.deepEqual(rows.map((row) => row.split(';')[col]), ['0', '23', '15', '']);
+});

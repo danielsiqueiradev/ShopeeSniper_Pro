@@ -134,8 +134,9 @@
   var origFetch = window.fetch;
   window.fetch = function () {
     var args = arguments;
-    var url = (typeof args[0] === 'string') ? args[0] : (args[0] && args[0].url);
-    var route = routeOf(url);
+    var input = args[0];
+    var url = (typeof input === 'string') ? input : (input && (input.url || input.href));
+    var route = typeof url === 'string' ? routeOf(url) : null;
     return origFetch.apply(this, args).then(function (resp) {
       if (route) {
         resp.clone().json()
@@ -150,21 +151,21 @@
   var origOpen = XMLHttpRequest.prototype.open;
   var origSend = XMLHttpRequest.prototype.send;
 
+  function onXhrLoad() {
+    if (!this.__ssp_route) return;
+    try {
+      var j = JSON.parse(this.responseText);
+      handleJson(this.__ssp_route, j);
+    } catch (e) {}
+  }
+
   XMLHttpRequest.prototype.open = function (method, url) {
     this.__ssp_route = routeOf(typeof url === 'string' ? url : String(url));
     return origOpen.apply(this, arguments);
   };
 
   XMLHttpRequest.prototype.send = function () {
-    var xhr = this;
-    if (xhr.__ssp_route) {
-      xhr.addEventListener('load', function () {
-        try {
-          var j = JSON.parse(xhr.responseText);
-          handleJson(xhr.__ssp_route, j);
-        } catch (e) {}
-      });
-    }
+    if (this.__ssp_route) this.addEventListener('load', onXhrLoad);
     return origSend.apply(this, arguments);
   };
 
