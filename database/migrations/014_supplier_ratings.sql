@@ -1,5 +1,5 @@
 -- ============================================================================
--- Migration 013 — cadastro e ranking de fornecedores por compra avaliada
+-- Migration 014 — cadastro e ranking de fornecedores por compra avaliada
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS suppliers (

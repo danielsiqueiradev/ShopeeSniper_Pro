@@ -29,7 +29,7 @@ Bots não conversam direto — publicam na tabela, a LIZ lê e responde.
 POST /bot_reports  {"bot":"hunter","tipo":"report","titulo":"...","conteudo":"..."}
 ```
 
-## Fornecedores e compras (migration 013)
+## Fornecedores e compras (migration 014)
 
 O Trader registra em `supplier_purchase_ratings` **uma avaliação por compra
 concluída**, não por produto nem por cotação. As quatro notas vão de 1 (pior)

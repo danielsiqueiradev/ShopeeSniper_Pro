@@ -2,7 +2,7 @@
 \set ON_ERROR_STOP on
 BEGIN;
 
-\ir migrations/013_supplier_ratings.sql
+\ir migrations/014_supplier_ratings.sql
 
 SET LOCAL ROLE anon;
 
@@ -52,7 +52,7 @@ RESET ROLE;
 
 UPDATE suppliers SET website_url = 'https://example.com/' WHERE name = 'Utimix';
 
-\ir migrations/013_supplier_ratings.sql
+\ir migrations/014_supplier_ratings.sql
 
 SET LOCAL ROLE anon;
 
