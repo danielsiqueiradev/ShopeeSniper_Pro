@@ -212,9 +212,12 @@ async function nextSweepSearchBatch(urls) {
   const history = data[SWEEP_SEARCH_HISTORY_KEY];
   const attempted = new Set(history?.day === day ? history.urls : []);
   const pending = urls.filter((url) => !attempted.has(url));
-  if (!pending.length) urls.forEach((url) => attempted.delete(url));
-  const batch = (pending.length ? pending : urls).slice(0, 20);
-  batch.forEach((url) => attempted.add(url));
+  const eligible = new Set(urls);
+  const batch = (pending.length ? pending : [...attempted].filter((url) => eligible.has(url))).slice(0, 20);
+  batch.forEach((url) => {
+    attempted.delete(url);
+    attempted.add(url);
+  });
   return { batch, history: { day, urls: [...attempted] } };
 }
 
