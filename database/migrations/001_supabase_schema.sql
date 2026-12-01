@@ -91,7 +91,13 @@ CREATE INDEX IF NOT EXISTS idx_neg_reviews_item ON product_negative_reviews(item
 -- ============================================================================
 -- VIEW: vendas por data via LAG() sobre historical_sold
 -- ============================================================================
-CREATE OR REPLACE VIEW vw_sales_by_date_velocity AS
+DO $$
+BEGIN
+IF to_regclass('vw_sales_by_date_velocity') IS NOT NULL THEN
+    RETURN;
+END IF;
+
+CREATE VIEW vw_sales_by_date_velocity AS
 WITH ordered AS (
     SELECT
         s.item_id,
@@ -127,6 +133,7 @@ SELECT
     -- dias efetivamente decorridos (normaliza gaps de coleta)
     snapshot_date - prev_snapshot_date AS days_since_prev
 FROM ordered;
+END $$;
 
 -- ============================================================================
 -- RPC: ingest_shopee_batch — upsert atômico de um lote capturado pela extensão

@@ -25,7 +25,13 @@ RETURNS NUMERIC LANGUAGE sql IMMUTABLE AS $$
          + p * 0.06 + p * 0.08           -- imposto + ads
 $$;
 
-CREATE OR REPLACE VIEW vw_breach_opportunities AS
+DO $$
+BEGIN
+IF to_regclass('vw_breach_opportunities') IS NOT NULL THEN
+    RETURN;
+END IF;
+
+CREATE VIEW vw_breach_opportunities AS
 WITH latest AS (
     SELECT DISTINCT ON (item_id)
         item_id, snapshot_date, price, stock, sold_30_days,
@@ -92,3 +98,4 @@ LEFT JOIN velo v ON v.item_id = l.item_id
 WHERE COALESCE(l.sold_30_days, 0) > 0
   AND l.price > 0
 ORDER BY opportunity_score DESC;
+END $$;
