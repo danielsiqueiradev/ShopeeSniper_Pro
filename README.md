@@ -40,6 +40,31 @@ uvicorn app.main:app --reload --port 8000
 
 Docs interativas: http://localhost:8000/docs
 
+### Chave secreta do backend
+
+1. Daniel: gere uma chave nova com `openssl rand -hex 32` e guarde-a em um
+   gerenciador de segredos. Não reutilize credenciais do Supabase ou da Shopee.
+2. Cadastre a chave como `BACKEND_API_KEY` no ambiente privado do serviço FastAPI
+   e reinicie o serviço. Para rodar localmente com `.env`, inicie o Uvicorn com
+   `--env-file .env`. Sem a variável, as rotas `/ingest/*` e `/official/*`
+   retornam `503`; `/health` e `/analytics/*` continuam públicas.
+3. Nos clientes autorizados, envie `X-API-Key` com o mesmo valor. Na extensão,
+   abra `chrome://extensions` → **Service worker** → **Console** e configure
+   `chrome.storage.local.set({ backendApiKey: "<chave>", backendUrl: "http://localhost:8000" })`.
+   Use apenas instalações sob seu controle: essa chave também dá acesso às
+   rotas da loja oficial. Fora de localhost, use HTTPS e permita apenas a origem
+   do seu backend nas permissões da extensão. Não inclua a chave no pacote nem
+   no Git.
+4. Verifique no terminal, sem chamar a Shopee nem gravar dados:
+
+   ```bash
+   BACKEND_URL=http://localhost:8000 # use a URL real do seu backend
+   curl -i "$BACKEND_URL/ingest/health" # esperado: 401
+   read -rsp 'Chave do backend: ' BACKEND_API_KEY; printf '\n'
+   printf 'X-API-Key: %s\n' "$BACKEND_API_KEY" | curl -i -H @- "$BACKEND_URL/ingest/health" # esperado: 200
+   unset BACKEND_API_KEY
+   ```
+
 ### Endpoints principais
 
 | Método | Rota | O que faz |
@@ -74,7 +99,7 @@ python -m pytest -q        # 59 testes — taxas, CMV teto, LAG, score, HMAC
 
 O interceptor roda em `world: MAIN` (document_start) e só **lê** respostas
 de `/api/v4/...` — nunca modifica requests. Configs opcionais em
-`chrome.storage.local`: `backendUrl`, `supabaseUrl`, `supabaseKey`.
+`chrome.storage.local`: `backendUrl`, `backendApiKey`, `supabaseUrl`, `supabaseKey`.
 
 ## 4) Dashboard web
 

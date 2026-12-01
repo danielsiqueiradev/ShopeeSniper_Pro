@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .services.unit_economics import ShopeeFeeConfig
 
@@ -22,6 +22,8 @@ class Settings:
 
     # taxas (podem ser sobrescritas por env)
     fees: ShopeeFeeConfig = ShopeeFeeConfig()
+
+    backend_api_key: str = field(default="", repr=False)
 
     @property
     def supabase_configured(self) -> bool:
@@ -43,6 +45,7 @@ def load_settings() -> Settings:
         ads_pct=float(os.getenv("ADS_PCT", 8.0)),
     )
     return Settings(
+        backend_api_key=os.getenv("BACKEND_API_KEY", ""),
         supabase_url=os.getenv("SUPABASE_URL", "").rstrip("/"),
         supabase_service_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""),
         shopee_partner_id=int(os.getenv("SHOPEE_PARTNER_ID", 0)),

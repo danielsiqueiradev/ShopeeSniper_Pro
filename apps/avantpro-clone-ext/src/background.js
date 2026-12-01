@@ -8,6 +8,7 @@
  *
  * Configurar em chrome.storage.local (DevTools > Application ou options page):
  *   backendUrl   (default http://localhost:8000)
+ *   backendApiKey  (opcional — X-API-Key do FastAPI)
  *   supabaseUrl, supabaseKey  (opcional — push direto pro RPC)
  */
 
@@ -21,7 +22,7 @@ const DEFAULTS = {
 };
 
 async function cfg() {
-  const c = await chrome.storage.local.get(['backendUrl', 'supabaseUrl', 'supabaseKey']);
+  const c = await chrome.storage.local.get(['backendUrl', 'backendApiKey', 'supabaseUrl', 'supabaseKey']);
   return Object.assign({}, DEFAULTS, c);
 }
 
@@ -252,10 +253,12 @@ let backendDownUntil = 0;
 async function postBackend(body) {
   if (Date.now() < backendDownUntil) return;
   const c = await cfg();
+  const headers = { 'Content-Type': 'application/json' };
+  if (c.backendApiKey) headers['X-API-Key'] = c.backendApiKey;
   try {
     await fetch(`${c.backendUrl}/ingest/payload`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ ...body, price_unit: 'brl' })
     });
   } catch (e) {
