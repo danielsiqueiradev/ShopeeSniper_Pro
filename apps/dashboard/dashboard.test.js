@@ -77,6 +77,19 @@ test('tracked items with a zero cost still render profit and show names as text'
   assert.doesNotMatch(markup, /ROI|sem custo/);
 });
 
+test('WoW compares sales rates over the actual spans between available counters', () => {
+  const { state, itemInfo } = dashboard();
+  state.snaps[1] = [
+    { snapshot_date: '2026-01-15', historical_sold: 1140 },
+    { snapshot_date: '2026-01-08', historical_sold: 1070 },
+    { snapshot_date: '2026-01-01', historical_sold: null },
+    { snapshot_date: '2025-12-25', historical_sold: 930 }
+  ];
+  assert.equal(itemInfo({ item_id: 1 }).wow, 0);
+  state.snaps[1].shift();
+  assert.equal(itemInfo({ item_id: 1 }).wow, null);
+});
+
 test('the pipeline renders saved statuses and escapes product names', () => {
   const app = dashboard();
   app.state.trk = [{ item_id: 1, name: 'Jogo <kit>' }];

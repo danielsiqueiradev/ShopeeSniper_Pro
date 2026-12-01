@@ -382,16 +382,23 @@
   }
 
   // ---------- métricas por item ----------
-  // acumulado do snapshot mais recente com contador até uma data (arr vem desc)
-  function soldAt(arr, iso) {
+  // snapshot mais recente com contador até uma data (arr vem desc)
+  function salesSnapshotAt(arr, iso) {
     for (var i = 0; i < arr.length; i++)
       if (arr[i].snapshot_date <= iso && arr[i].historical_sold != null)
-        return arr[i].historical_sold;
+        return arr[i];
     return null;
   }
 
   function salesBetween(newer, older) {
     return newer != null && older != null && newer >= older ? newer - older : null;
+  }
+
+  function weeklySales(newer, older) {
+    if (!newer || !older) return null;
+    var days = (Date.parse(newer.snapshot_date) - Date.parse(older.snapshot_date)) / 864e5;
+    var sales = salesBetween(newer.historical_sold, older.historical_sold);
+    return days > 0 && sales != null ? sales / days * 7 : null;
   }
 
   function itemInfo(t) {
@@ -412,9 +419,9 @@
       if (days >= 0.5 && sales != null) delta7 = sales / days * 7;
     }
     // WoW: vendas da última semana vs. semana anterior — aceleração > nível
-    var s7 = soldAt(arr, d7), s14 = soldAt(arr, d14);
-    var semana = salesBetween(latest.historical_sold, s7);
-    var semanaPrev = salesBetween(s7, s14);
+    var s7 = salesSnapshotAt(arr, d7), s14 = salesSnapshotAt(arr, d14);
+    var semana = weeklySales(latest, s7);
+    var semanaPrev = weeklySales(s7, s14);
     var wow = (semana != null && semanaPrev > 0)
       ? (semana / semanaPrev - 1) * 100 : null;
     // série de preço (chronológica, últimos 14 pontos) + queda vs. pico
