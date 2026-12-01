@@ -2,6 +2,9 @@
 
 Como o time se comunica e o que cada um lê/escreve.
 
+Para migrar as escritas para Supabase Auth, veja o
+[guia por bot e extensão](authenticated-writes.md).
+
 ## Barramento: `bot_reports` (Supabase, migration 012)
 
 Bots não conversam direto — publicam na tabela, a LIZ lê e responde.
