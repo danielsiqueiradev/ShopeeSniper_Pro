@@ -4,11 +4,14 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 const { Script, runInNewContext } = require('node:vm');
 
-const script = readFileSync(join(__dirname, 'index.html'), 'utf8')
-  .split('<script>')[1].split('</script>')[0];
+const html = readFileSync(join(__dirname, 'index.html'), 'utf8');
+const script = html.split('<script>')[1].split('</script>')[0];
 
 function dashboard(fetch) {
   const nodes = new Map();
+  const tabs = ['tracked', 'opps'].map((t) => ({
+    dataset: { t }, classList: { add() {}, remove() {} }
+  }));
   function node(selector) {
     if (!nodes.has(selector)) nodes.set(selector, { value: '' });
     return nodes.get(selector);
@@ -19,7 +22,8 @@ function dashboard(fetch) {
     {
       fetch, setInterval() {}, setTimeout() {},
       document: {
-        querySelector: node, querySelectorAll: () => [],
+        querySelector: node,
+        querySelectorAll: (selector) => selector === '.tab[data-t]' ? tabs : [],
         getElementById: (id) => node('#' + id)
       }
     }
@@ -27,7 +31,7 @@ function dashboard(fetch) {
   app.state.shops = {};
   app.state.skuCounts = {};
   node('#f-group').value = node('#o-group').value = 'none';
-  return { ...app, node };
+  return { ...app, node, tabs };
 }
 
 test('the full dashboard script parses', () => {
@@ -63,10 +67,27 @@ test('Opportunities mentions the migration only when PostgREST reports a missing
   assert.doesNotMatch(app.node('#tbl-opps tbody').innerHTML, /migration/);
   app.state.oppsRequest = null;
   await app.renderOpps();
-  assert.match(app.node('#err').innerHTML, /HTTP 404/);
-  assert.doesNotMatch(app.node('#err').innerHTML, /migration/);
+  assert.match(app.node('#opps-err').textContent, /HTTP 404/);
+  assert.doesNotMatch(app.node('#opps-err').textContent, /migration/);
   await app.renderOpps();
-  assert.match(app.node('#err').innerHTML, /006_recalibrate_signals\.sql/);
+  assert.match(app.node('#opps-err').textContent, /006_recalibrate_signals\.sql/);
+});
+
+test('a delayed Opportunities error stays in its tab when navigating to Trackados', async () => {
+  let finish;
+  const app = dashboard(() => new Promise((resolve) => { finish = resolve; }));
+  const [tracked, opportunities] = app.tabs;
+  assert.match(html, /<section id="sec-opps" hidden>\s*<div id="opps-err"/);
+  opportunities.onclick();
+  const pending = app.renderOpps();
+  assert.equal(app.node('#sec-opps').hidden, false);
+  tracked.onclick();
+  finish(Response.json({ code: '42P01' }, { status: 404 }));
+  await pending;
+  assert.equal(app.node('#sec-opps').hidden, true);
+  assert.equal(app.node('#sec-tracked').hidden, false);
+  assert.match(app.node('#opps-err').textContent, /006_recalibrate_signals\.sql/);
+  assert.equal(app.node('#err').innerHTML, undefined);
 });
 
 test('tracked rating sorts upward, with unrated rows last, with or without grouping', () => {
