@@ -1106,7 +1106,8 @@
       }
       var graceMs = 48 * 3600 * 1000;
       var noData = 0, monitor = 0;
-      var weak = Object.keys(tracked).filter(function (id) {
+      var checked = msg.itemids.filter(isTracked);
+      var weak = checked.filter(function (id) {
         var s = scores[id];
         var t = tracked[id];
         var age = t && t.at ? Date.now() - t.at : Infinity;
@@ -1117,7 +1118,7 @@
         if (s.sinal === 'MONITOR') { monitor++; return true; }
         return false;
       });
-      var total = Object.keys(tracked).length;
+      var total = checked.length;
       if (!weak.length ||
           window.confirm('De ' + total + ' trackados: ' + monitor +
             ' sinal MONITOR + ' + noData + ' sem dados (48h+) = ' +

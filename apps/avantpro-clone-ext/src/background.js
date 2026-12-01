@@ -86,9 +86,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'SSP_TRACK_SCORES') {
     // scores de oportunidade dos trackados — alimenta o "🧹 Limpar fracos"
-    fetchBreachScores(msg.itemids || [])
+    const itemids = msg.itemids || [];
+    fetchBreachScores(itemids)
       .then((scores) => sendToTab(sender.tab && sender.tab.id, {
-        type: 'SSP_TRACK_SCORES_RESULT', scores
+        type: 'SSP_TRACK_SCORES_RESULT', scores, itemids
       }))
       .catch(() => sendToTab(sender.tab && sender.tab.id, {
         type: 'SSP_TRACK_SCORES_RESULT', scores: null

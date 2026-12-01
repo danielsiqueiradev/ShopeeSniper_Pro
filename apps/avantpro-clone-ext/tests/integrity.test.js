@@ -125,3 +125,22 @@ test('tracker hydrates EAN and only includes it in upserts when known', async ()
   assert.equal(Object.hasOwn(JSON.parse(browser.requests[1].init.body), 'ean'), false);
   assert.equal(JSON.parse(browser.requests[2].init.body).ean, '0123456789012');
 });
+
+test('cleanup cannot remove an old pin synced after the score request began', async () => {
+  let completeScores;
+  const scores = new Promise((resolve) => { completeScores = resolve; });
+  const browser = fixture(async (url) => {
+    if (url.pathname.endsWith('/vw_breach_opportunities')) {
+      assert.equal(url.searchParams.get('item_id'), 'in.(1)');
+      return scores;
+    }
+    return ok([{ item_id: 1 }, { item_id: 2, created_at: new Date(1).toISOString() }]);
+  }, { 1: { at: 1 } });
+  await browser.message({ type: 'SSP_TRACK_SCORES', itemids: ['1'] });
+  await browser.message({ type: 'SSP_TRACK_LIST' });
+  assert.deepEqual(Object.keys(browser.cache()), ['1', '2']);
+  completeScores(ok([]));
+  await wait();
+  assert.deepEqual(Object.keys(browser.cache()), ['2']);
+  assert.deepEqual(browser.outgoing.map(({ item }) => item.itemid), ['1']);
+});
