@@ -168,7 +168,7 @@
       <span class="muted">|</span>
       <button class="tab" id="f-sweep">🔁 Varrir <span id="sweep-n">0</span></button>
       <button class="tab" id="f-sweep-all">🔁 Todos</button>
-      <button class="tab" id="f-sweep-sales" title="Busca passiva dos itens selecionados ou sem vendas 30d hoje (até 20 buscas)">🔎 Vendas 30d</button>
+      <button class="tab" id="f-sweep-sales" title="Busca passiva na loja dos itens selecionados ou sem vendas 30d hoje (até 20 buscas)">🔎 Vendas 30d</button>
       <span class="muted" id="sweep-prog"></span>
     </div>
     <table id="tbl-tracked"><thead></thead><tbody></tbody></table>
@@ -1587,7 +1587,7 @@
     }).map(function (row) { return String(row.item_id); }));
     sweepQueued = nextQueued;
     var searches = Array.from(sweepQueued).filter(function (url) {
-      return url.startsWith('https://shopee.com.br/search?');
+      return /^https:\/\/shopee\.com\.br\/shop\/[1-9]\d*\/search\?/.test(url);
     }).length;
     var pdps = sweepQueued.size - searches;
     $('#sweep-prog').textContent = [
@@ -1616,22 +1616,30 @@
   }
   function sweepSearchUrls() {
     var selected = new Set(selIds());
-    var keywords = new Set();
+    var shops = new Map();
     state.trk.forEach(function (t) {
       var id = String(t.item_id);
       if (selected.size ? !selected.has(id) : sweepMonthly.has(id)) return;
-      var name = t.name || (state.prods[id] || {}).name || '';
-      var keyword = name.normalize('NFKC').trim().toLowerCase().split(/\s+/).slice(0, 7).join(' ');
-      if (keyword) keywords.add(keyword);
+      var product = state.prods[id] || {};
+      var shopId = String(t.shop_id || product.shop_id || '');
+      var name = t.name || product.name || '';
+      var keyword = name.normalize('NFKC').trim().toLowerCase().split(/\s+/).slice(0, 4).join(' ');
+      if (!/^[1-9]\d*$/.test(shopId) || !keyword) return;
+      if (!shops.has(shopId)) shops.set(shopId, new Set());
+      shops.get(shopId).add(keyword);
     });
-    return Array.from(keywords, function (keyword) {
-      return 'https://shopee.com.br/search?keyword=' + encodeURIComponent(keyword);
+    var urls = [];
+    shops.forEach(function (keywords, shopId) {
+      keywords.forEach(function (keyword) {
+        urls.push('https://shopee.com.br/shop/' + shopId + '/search?keyword=' + encodeURIComponent(keyword));
+      });
     });
+    return urls;
   }
   async function sweepStart(urls, search) {
     if (sweepTimer || sweepStarting) { $('#sweep-prog').textContent = 'já varrendo…'; return; }
     if (!urls.length) {
-      $('#sweep-prog').textContent = search ? 'nenhum item com nome para buscar' : 'nada selecionado';
+      $('#sweep-prog').textContent = search ? 'nenhum item com nome e loja para buscar' : 'nada selecionado';
       return;
     }
     sweepStarting = true;

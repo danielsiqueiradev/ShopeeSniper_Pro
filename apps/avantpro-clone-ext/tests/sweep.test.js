@@ -10,6 +10,7 @@ const dashboardSweep = dashboard.split('// ---------- varredura: ritual diário 
   .split('// ---------- UI ----------')[0];
 const first = 'https://shopee.com.br/product/1/10';
 const second = 'https://shopee.com.br/product/1/20';
+const shopSearch = (keyword) => 'https://shopee.com.br/shop/1/search?keyword=' + keyword;
 
 function storage() {
   const data = {};
@@ -154,13 +155,14 @@ test('dashboard queue status cannot mark items as saved; only the database date-
   assert.equal(ctx.sweepSaved.size, 0);
 });
 
-test('monthly sweep visits only keyword search pages, one per alarm, with a limit of 20', async () => {
+test('monthly sweep visits only shop keyword search pages, one per alarm, with a limit of 20', async () => {
   const browser = fakeBrowser();
   browser.worker();
-  const searches = Array.from({ length: 21 }, (_, i) => 'https://shopee.com.br/search?keyword=item' + i);
+  const searches = Array.from({ length: 21 }, (_, i) => shopSearch('item' + i));
   const result = await browser.message({
     type: 'SSP_SWEEP_SEARCH',
-    urls: [first, 'https://shopee.com.br/search?keyword=', 'https://example.com/search?keyword=x',
+    urls: [first, 'https://shopee.com.br/search?keyword=x', shopSearch(''),
+      'https://shopee.com.br/shop/wrong/search?keyword=x', 'https://example.com/shop/1/search?keyword=x',
       searches[0], ...searches]
   });
   assert.deepEqual(Array.from(result.urls), searches.slice(0, 20));
@@ -173,7 +175,7 @@ test('monthly sweep visits only keyword search pages, one per alarm, with a limi
 test('a start request cannot report another active sweep as success', async () => {
   const browser = fakeBrowser();
   browser.worker();
-  const search = 'https://shopee.com.br/search?keyword=taba';
+  const search = shopSearch('taba');
   await browser.message({ type: 'SSP_SWEEP', urls: [first] });
   const blockedSearch = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [search] });
   assert.equal(blockedSearch.ok, false);
@@ -193,7 +195,7 @@ test('a start request cannot report another active sweep as success', async () =
 test('monthly sweep rotates past the cap without requiring any sales to be saved', async () => {
   const browser = fakeBrowser();
   browser.worker();
-  const urls = Array.from({ length: 21 }, (_, i) => 'https://shopee.com.br/search?keyword=item' + i);
+  const urls = Array.from({ length: 21 }, (_, i) => shopSearch('item' + i));
   const firstRun = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls });
   assert.deepEqual(Array.from(firstRun.urls), urls.slice(0, 20));
   for (let i = 0; i < 20; i++) await browser.tick();
@@ -209,7 +211,7 @@ test('monthly sweep rotates past the cap without requiring any sales to be saved
 test('retrying more than 20 searches preserves history for the searches left out of the batch', async () => {
   const browser = fakeBrowser();
   browser.worker();
-  const urls = Array.from({ length: 41 }, (_, i) => 'https://shopee.com.br/search?keyword=item' + (i + 1));
+  const urls = Array.from({ length: 41 }, (_, i) => shopSearch('item' + (i + 1)));
   const selection = urls.slice(0, 40);
   async function run(searches) {
     const result = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: searches });
@@ -224,18 +226,19 @@ test('retrying more than 20 searches preserves history for the searches left out
   assert.deepEqual(await run(selection), urls.slice(20, 40));
 });
 
-test('dashboard groups tracked keywords and reports measured monthly coverage from snapshots', async () => {
+test('dashboard groups tracked keywords per shop and reports measured monthly coverage from snapshots', async () => {
   const state = {
     trk: [
-      { item_id: 10, name: '  Squishy Taba  ' }, { item_id: 20, name: 'SQUISHY TABA' },
-      { item_id: 30 }, { item_id: 40, name: 'Já medido' }, { item_id: 50 }
+      { item_id: 10, shop_id: 1, name: '  Squishy Taba  ' }, { item_id: 20, shop_id: '1', name: 'SQUISHY TABA' },
+      { item_id: 30 }, { item_id: 40, shop_id: 1, name: 'Já medido' }, { item_id: 50 },
+      { item_id: 60, shop_id: 2, name: 'Squishy Taba' }, { item_id: 70, name: 'Sem loja' }
     ],
-    prods: { 30: { name: 'Açúcar & Mel' } }, sel: {}
+    prods: { 30: { shop_id: 1, name: 'Açúcar & Mel Orgânico 500g' } }, sel: {}
   };
   const progress = {};
   const sent = [];
   let busy = false;
-  const search = 'https://shopee.com.br/search?keyword=squishy%20taba';
+  const search = shopSearch('squishy%20taba');
   const ctx = {
     state, setInterval: () => {},
     $: () => progress, renderTracked: () => {},
@@ -252,9 +255,10 @@ test('dashboard groups tracked keywords and reports measured monthly coverage fr
   runInNewContext(dashboardSweep, ctx);
   await ctx.refreshSweepStatus();
   assert.match(progress.textContent, /1 buscas na fila/);
-  assert.match(progress.textContent, /1\/5 com vendas 30d hoje/);
+  assert.match(progress.textContent, /1\/7 com vendas 30d hoje/);
   assert.deepEqual(Array.from(ctx.sweepSearchUrls()), [
-    search, 'https://shopee.com.br/search?keyword=a%C3%A7%C3%BAcar%20%26%20mel'
+    search, shopSearch('a%C3%A7%C3%BAcar%20%26%20mel%20org%C3%A2nico'),
+    'https://shopee.com.br/shop/2/search?keyword=squishy%20taba'
   ]);
   state.sel = { 20: true };
   await ctx.sweepStart(ctx.sweepSearchUrls(), true);

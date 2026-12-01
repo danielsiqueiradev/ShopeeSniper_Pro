@@ -105,8 +105,10 @@ de `/api/v4/...` — nunca modifica requests. Configs opcionais em
 
 No painel **Trackados**, use **🔎 Vendas 30d** para buscar os itens
 selecionados ou, sem seleção, os que ainda não têm vendas 30d no snapshot
-de hoje. Com a extensão atualizada e recarregada, o Chrome abre até 20
-buscas distintas em uma única aba de fundo, em intervalos de cerca de
+de hoje. A busca usa as primeiras quatro palavras do nome e é feita
+dentro da loja do item; termos iguais na mesma loja viram uma só busca.
+Com a extensão atualizada e recarregada, o Chrome abre até 20 buscas
+distintas em uma única aba de fundo, em intervalos de cerca de
 30 segundos. Se uma varredura já estiver em andamento, aguarde o fim
 da fila. Cada nova rodada prioriza as buscas ainda não tentadas no dia.
 Só entram no indicador os valores gravados no Supabase: uma busca pode

@@ -73,6 +73,21 @@ test('raw and normalized ingest preserve monthly and historical sales', async ()
   assert.equal(browser.requests.length, count);
 });
 
+test('shop search item_basic sales are sent to the RPC as monthly sales', async () => {
+  const browser = fixture(async () => ok([]));
+  const item = { itemid: 10, shopid: 7, sold: 38, historical_sold: 100 };
+  await browser.message({
+    type: 'SSP_INGEST', route: '/api/v4/search/search_items',
+    payload: { data: { items: [{ item_basic: item }] } }
+  });
+  await browser.message({ type: 'SSP_INGEST_ITEMS', items: [item] });
+  const rpc = browser.requests.filter(({ url }) => url.endsWith('/ingest_shopee_batch'));
+  assert.deepEqual(rpc.map(({ init }) => {
+    const [sent] = JSON.parse(init.body).payload.items;
+    return [sent.itemid, sent.shopid, sent.sold_30_days, sent.historical_sold];
+  }), [[10, 7, 38, 100], [10, 7, 38, 100]]);
+});
+
 test('tracker leaves the local cache alone on HTTP, network or configuration failure', async () => {
   const pins = { 1: { name: 'old', at: 1 }, 2: { name: 'recent', at: Date.now() } };
   for (const [fetch, configured] of [
