@@ -885,7 +885,7 @@
     var labels = { observando: '👁 Observando', cotando: '📋 Cotando',
                    teste: '🧪 Teste', escalando: '🚀 Escalando',
                    cortado: '✂️ Cortado' };
-    var html = '';
+    var markup = '';
     cols.forEach(function (c) {
       var cards = state.trk.filter(function (t) {
         return (state.costs[t.item_id] || {}).status === c;
@@ -900,10 +900,10 @@
             (i.payback != null ? ' · payback ' + i.payback.toFixed(0) + 'd' : '') : '') +
           '</div>';
       }).join('');
-      html += '<div class="pipe-col"><h4>' + labels[c] + '</h4>' +
+      markup += '<div class="pipe-col"><h4>' + labels[c] + '</h4>' +
         (cards || '<span class="muted">—</span>') + '</div>';
     });
-    $('#pipe').innerHTML = html;
+    $('#pipe').innerHTML = markup;
     document.querySelectorAll('.pcard').forEach(function (p) {
       p.onclick = function () { openFicha(p.dataset.ficha); };
     });

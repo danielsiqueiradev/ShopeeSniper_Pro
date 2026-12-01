@@ -18,7 +18,7 @@ function dashboard(fetch) {
   }
   const app = runInNewContext(
     script.split('// ---------- UI ----------')[0] +
-      'return { sb, state, itemInfo, renderTracked }; })();',
+      'return { sb, state, itemInfo, renderTracked, renderPipeline }; })();',
     {
       Date: TestDate, fetch, setInterval() {},
       document: { querySelector: node, querySelectorAll: () => [] }
@@ -75,4 +75,12 @@ test('tracked items with a zero cost still render profit and show names as text'
   assert.match(markup, /Jogo &lt;b&gt; &amp; &quot;kit&quot;/);
   assert.match(markup, /R\$ 36,00/);
   assert.doesNotMatch(markup, /ROI|sem custo/);
+});
+
+test('the pipeline renders saved statuses and escapes product names', () => {
+  const app = dashboard();
+  app.state.trk = [{ item_id: 1, name: 'Jogo <kit>' }];
+  app.state.costs[1] = { status: 'cotando' };
+  app.renderPipeline();
+  assert.match(app.node('#pipe').innerHTML, /Cotando<\/h4><div class="pcard"[^>]*><b>Jogo &lt;kit&gt;<\/b>/);
 });
