@@ -55,3 +55,24 @@ class TestSalesDeltas:
             snap("2026-10-02", 110, price=60.0),
         ])
         assert out[1]["revenue_on_date"] == 10 * 60.0
+
+    def test_missing_counter_does_not_create_sales_or_a_counter_reset(self):
+        out = compute_sales_deltas([
+            snap("2026-10-01", 100),
+            snap("2026-10-02", None),
+            snap("2026-10-03", 112),
+            snap("2026-10-04", 115),
+        ])
+        assert [o["sales_on_date"] for o in out] == [None, None, None, 3]
+        assert [o["avg_daily_normalized"] for o in out] == [None, None, None, 3.0]
+        assert [o["days_since_prev"] for o in out] == [None, 1, 1, 1]
+
+    def test_missing_price_does_not_turn_known_sales_into_zero_revenue(self):
+        out = compute_sales_deltas([
+            snap("2026-10-01", 0),
+            snap("2026-10-02", 10, price=None),
+            snap("2026-10-03", 12, price=0.0),
+        ])
+        assert out[1]["sales_on_date"] == 10
+        assert out[1]["revenue_on_date"] is None
+        assert out[2]["revenue_on_date"] == 0.0

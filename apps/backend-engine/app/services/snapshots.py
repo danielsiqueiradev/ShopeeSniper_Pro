@@ -28,26 +28,29 @@ def compute_sales_deltas(snapshots: list[dict[str, Any]]) -> list[dict[str, Any]
         d = _parse_date(s.get("snapshot_date"))
         if d is None:
             continue
+        price = s.get("price")
+        historical_sold = s.get("historical_sold")
         rows.append({
             "snapshot_date": d,
-            "price": float(s.get("price") or 0.0),
-            "historical_sold": int(s.get("historical_sold") or 0),
+            "price": float(price) if price is not None else None,
+            "historical_sold": int(historical_sold) if historical_sold is not None else None,
         })
     rows.sort(key=lambda r: r["snapshot_date"])
 
     out: list[dict[str, Any]] = []
     prev: dict | None = None
     for r in rows:
-        if prev is None:
-            sales = None
-            revenue = None
-            days = None
-            avg_norm = None
-        else:
-            delta = r["historical_sold"] - prev["historical_sold"]
-            days = (r["snapshot_date"] - prev["snapshot_date"]).days
+        days = (r["snapshot_date"] - prev["snapshot_date"]).days if prev else None
+        sales = revenue = avg_norm = None
+        sold = r["historical_sold"]
+        prev_sold = prev["historical_sold"] if prev else None
+        if sold is not None and prev_sold is not None:
+            delta = sold - prev_sold
             sales = max(0, delta)
-            revenue = round(sales * r["price"], 2)
+            if delta < 0:
+                revenue = 0
+            elif r["price"] is not None:
+                revenue = round(sales * r["price"], 2)
             avg_norm = round(sales / days, 2) if days and days > 0 else None
         out.append({
             "snapshot_date": r["snapshot_date"].isoformat(),

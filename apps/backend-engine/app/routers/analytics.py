@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from math import isfinite
+
 from fastapi import APIRouter
 
 from ..config import settings
@@ -51,7 +53,7 @@ def unit_economics(body: UnitEconomicsRequest) -> UnitEconomicsResponse:
         gross_after_shopee=ue.gross_after_shopee,
         net_profit=ue.net_profit,
         net_margin_pct=ue.net_margin_pct,
-        breakeven_roas=ue.breakeven_roas,
+        breakeven_roas=ue.breakeven_roas if isfinite(ue.breakeven_roas) else None,
         cmv_teto=cmv,
     )
 

@@ -1,6 +1,6 @@
 """Router /ingest — recebe payloads passivos capturados pela extensão.
 
-Normaliza preços (÷100000), extrai itens/ratings das rotas v4 conhecidas e,
+Normaliza preços brutos (÷100000), extrai itens/ratings das rotas v4 e,
 se o Supabase estiver configurado, faz upsert atômico via RPC
 ingest_shopee_batch.
 """
@@ -22,8 +22,7 @@ from ..services.normalizer import (
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 
-ITEM_ROUTES = ("search_items", "recommend", "item/get", "pdp/get_pc")
-RATING_ROUTES = ("item/get_ratings",)
+PDP_ROUTES = ("/item/get", "/pdp/get_pc")
 
 
 async def _push_to_supabase(payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -46,7 +45,16 @@ async def _push_to_supabase(payload: dict[str, Any]) -> dict[str, Any] | None:
 async def ingest_payload(body: InterceptedPayload) -> IngestResult:
     """Recebe um evento interceptado, normaliza e persiste snapshots."""
     raw_items = extract_items(body.payload)
-    items = [sanitize_item(i) for i in raw_items]
+    sold_is_lifetime = body.route.split("?", 1)[0].endswith(PDP_ROUTES)
+    legacy_overlay = body.price_unit is None and body.route == "overlay/normalized-items"
+    prices_in_reais = body.price_unit == "brl"
+    if body.price_unit is None:
+        # A extensão legada sempre envia captured_at junto dos preços interceptados.
+        prices_in_reais = legacy_overlay or body.captured_at is not None
+    items = [
+        sanitize_item(i, sold_is_lifetime=sold_is_lifetime, prices_in_reais=prices_in_reais)
+        for i in raw_items
+    ]
     ratings = extract_ratings(body.payload)
 
     snapshots = [
@@ -59,13 +67,14 @@ async def ingest_payload(body: InterceptedPayload) -> IngestResult:
             "image": it.get("image"),
             "price": it.get("price"),
             "stock": it.get("stock"),
-            "sold_30_days": it.get("sold_30_days") or it.get("sold"),
+            "sold_30_days": it.get("sold_30_days"),
             "historical_sold": it.get("historical_sold"),
             "rating_star": (it.get("item_rating") or {}).get("rating_star")
                            or it.get("rating_star"),
             "rating_count": (it.get("item_rating") or {}).get("rating_count")
                             or it.get("rating_count"),
-            "models": it.get("models") or it.get("tier_variations"),
+            # O overlay legado misturava variantes SSR brutas e interceptadas em reais.
+            "models": [] if legacy_overlay else it.get("models") or it.get("tier_variations"),
         }
         for it in items
         if it.get("itemid")

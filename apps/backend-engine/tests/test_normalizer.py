@@ -28,8 +28,14 @@ class TestPriceNormalization:
         out = deep_normalize_prices(data)
         assert out["items"][0]["item_basic"]["price"] == 10.0
 
+    def test_raw_prices_in_nested_models_include_sub_real_amounts(self):
+        data = {"price": 4_990_000, "models": [{"price": 49_000}, {"price": 2_000_000}]}
+        assert deep_normalize_prices(data) == {
+            "price": 49.90, "models": [{"price": 0.49}, {"price": 20.0}],
+        }
+
     def test_already_normalized_untouched(self):
-        assert normalize_price(49.90) == 49.90
+        assert normalize_price(49.90, prices_in_reais=True) == 49.90
 
     def test_none(self):
         assert normalize_price(None) == 0.0

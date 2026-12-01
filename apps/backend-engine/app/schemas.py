@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -14,6 +14,10 @@ class InterceptedPayload(BaseModel):
     route: str                                # ex: /api/v4/search/search_items
     payload: dict[str, Any] = Field(default_factory=dict)
     captured_at: float | None = None          # epoch seconds
+    price_unit: Literal["brl", "shopee_x100000"] | None = Field(
+        default=None,
+        description='Unidade dos preços de itens e variações; omitida por clientes legados.',
+    )
 
 
 class IngestResult(BaseModel):
@@ -30,7 +34,7 @@ class UnitEconomicsRequest(BaseModel):
     sale_price: float
     supplier_cost: float = 0.0
     quantity: int = 1
-    target_margin_pct: float = 20.0
+    target_margin_pct: float = Field(default=20.0, ge=0, lt=100)
 
 
 class UnitEconomicsResponse(BaseModel):
@@ -46,7 +50,7 @@ class UnitEconomicsResponse(BaseModel):
     gross_after_shopee: float
     net_profit: float
     net_margin_pct: float
-    breakeven_roas: float
+    breakeven_roas: float | None
     cmv_teto: float
 
 
