@@ -29,6 +29,36 @@ Bots não conversam direto — publicam na tabela, a LIZ lê e responde.
 POST /bot_reports  {"bot":"hunter","tipo":"report","titulo":"...","conteudo":"..."}
 ```
 
+## Fornecedores e compras (migration 013)
+
+O Trader registra em `supplier_purchase_ratings` **uma avaliação por compra
+concluída**, não por produto nem por cotação. As quatro notas vão de 1 (pior)
+a 5 (melhor). Use uma referência interna estável e não sensível em
+`purchase_ref`; o banco rejeita referências repetidas para o mesmo fornecedor.
+
+```text
+# Buscar o ID do fornecedor
+GET /suppliers?name=eq.Utimix&select=id,name
+
+# Registrar uma compra (exemplo; use o ID encontrado acima)
+POST /supplier_purchase_ratings
+{"supplier_id":42,"purchase_ref":"compra-0001","purchased_on":"2026-05-01","price_rating":5,"service_rating":4,"delivery_rating":4,"overall_rating":4}
+
+# Consultar ranking geral ou comparar por critério
+GET /vw_supplier_ratings?order=overall_rank.asc.nullslast,name.asc
+GET /vw_supplier_ratings?order=avg_price_rating.desc.nullslast,purchase_count.desc,name.asc
+```
+
+O ranking geral usa a média da nota geral e, no empate, a quantidade de compras
+avaliadas. Fornecedores sem compras avaliadas têm contagem zero e ficam sem
+média nem posição. `item_costs` continua guardando cotações por produto; o
+`supplier_url` é um link de cotação, não um identificador do fornecedor.
+
+Como em `bot_reports`, o REST permite leitura e inclusão de avaliações com
+a chave anon; a atribuição exclusiva ao Trader é uma convenção operacional,
+não uma identidade verificada pelo banco. Não inclua contatos ou dados de
+pedido que não possam ser expostos.
+
 ## Cadência
 
 - **Diário**: cada bot publica 1 `report` até 10h; LIZ consolida até 11h
