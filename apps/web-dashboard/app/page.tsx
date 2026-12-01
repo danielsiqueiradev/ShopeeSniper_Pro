@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { postOpportunityScore, postUnitEconomics } from "@/lib/api";
+import { analyticsNumber, postOpportunityScore, postUnitEconomics } from "@/lib/api";
 
 type UE = {
   net_profit: number; net_margin_pct: number; cmv_teto: number;
@@ -17,24 +17,53 @@ export default function Home() {
   const [price, setPrice] = useState("49.90");
   const [cost, setCost] = useState("15.00");
   const [ue, setUe] = useState<UE | null>(null);
+  const [ueError, setUeError] = useState("");
+  const [uePending, setUePending] = useState(false);
 
   const [sold30, setSold30] = useState("300");
   const [ageDays, setAgeDays] = useState("60");
   const [rating, setRating] = useState("4.5");
   const [respRate, setRespRate] = useState("70");
   const [score, setScore] = useState<Score | null>(null);
+  const [scoreError, setScoreError] = useState("");
+  const [scorePending, setScorePending] = useState(false);
 
   async function calcUE() {
-    setUe(await postUnitEconomics({
-      sale_price: parseFloat(price), supplier_cost: parseFloat(cost),
-    }));
+    setUe(null);
+    setUeError("");
+    setUePending(true);
+    try {
+      const salePrice = analyticsNumber(price, "preço de venda");
+      if (salePrice === 0) throw new Error("O preço de venda deve ser maior que zero.");
+      setUe(await postUnitEconomics({
+        sale_price: salePrice, supplier_cost: analyticsNumber(cost, "custo fornecedor"),
+      }));
+    } catch (error) {
+      setUeError(error instanceof Error ? error.message : "Erro ao calcular.");
+    } finally {
+      setUePending(false);
+    }
   }
 
   async function calcScore() {
-    setScore(await postOpportunityScore({
-      sold_30_days: parseInt(sold30), age_days: parseInt(ageDays),
-      rating_star: parseFloat(rating), response_rate: parseFloat(respRate),
-    }));
+    setScore(null);
+    setScoreError("");
+    setScorePending(true);
+    try {
+      setScore(await postOpportunityScore({
+        sold_30_days: analyticsNumber(sold30, "vendidos 30d", { integer: true }),
+        age_days: ageDays.trim()
+          ? analyticsNumber(ageDays, "idade", { integer: true }) : null,
+        rating_star: rating.trim()
+          ? analyticsNumber(rating, "rating", { max: 5 }) : null,
+        response_rate: respRate.trim()
+          ? analyticsNumber(respRate, "resposta do chat", { max: 100 }) : null,
+      }));
+    } catch (error) {
+      setScoreError(error instanceof Error ? error.message : "Erro ao calcular o score.");
+    } finally {
+      setScorePending(false);
+    }
   }
 
   return (
@@ -48,7 +77,8 @@ export default function Home() {
         <input value={price} onChange={(e) => setPrice(e.target.value)} />
         <label> Custo fornecedor: </label>
         <input value={cost} onChange={(e) => setCost(e.target.value)} />
-        {" "}<button onClick={calcUE}>Calcular</button>
+        {" "}<button onClick={calcUE} disabled={uePending}>Calcular</button>
+        {ueError && <p role="alert">{ueError}</p>}
         {ue && (
           <table>
             <tbody>
@@ -68,7 +98,8 @@ export default function Home() {
         <label> Idade (dias): </label><input value={ageDays} onChange={(e) => setAgeDays(e.target.value)} />
         <label> Rating: </label><input value={rating} onChange={(e) => setRating(e.target.value)} />
         <label> Resp. chat %: </label><input value={respRate} onChange={(e) => setRespRate(e.target.value)} />
-        {" "}<button onClick={calcScore}>Score</button>
+        {" "}<button onClick={calcScore} disabled={scorePending}>Score</button>
+        {scoreError && <p role="alert">{scoreError}</p>}
         {score && (
           <p>
             <span className={`badge ${score.label}`}>{score.label.toUpperCase()}</span>

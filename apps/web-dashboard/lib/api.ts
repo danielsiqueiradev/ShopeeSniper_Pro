@@ -1,5 +1,23 @@
 const BACKEND = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
 
+export function analyticsNumber(
+  text: string,
+  label: string,
+  { min = 0, max = Infinity, integer = false }: {
+    min?: number; max?: number; integer?: boolean;
+  } = {},
+) {
+  const value = text.trim();
+  const number = /^\d+(?:[.,]\d+)?$/.test(value)
+    ? Number(value.replace(",", "."))
+    : NaN;
+  if (!Number.isFinite(number) || number < min || number > max ||
+      (integer && !Number.isSafeInteger(number))) {
+    throw new Error(`Valor inválido: ${label}.`);
+  }
+  return number;
+}
+
 export async function postUnitEconomics(body: {
   sale_price: number;
   supplier_cost: number;
