@@ -914,7 +914,7 @@
       if (!it) {
         // item só existe no DOM (nenhum payload cobriu) — cria stub
         // com o que o card mostra pra badge/topbar/ingest funcionarem
-        if (!fb.price && !fb.sold) return;
+        if (!fb.price && fb.sold == null) return;
         // pula linhas de preço/vendas/badge — o nome é a 1ª linha de
         // texto "normal" do card (alguns layouts trazem R$ antes)
         var lines = (card.innerText || '').split('\n')
@@ -956,7 +956,7 @@
       }
       // grava fallback de volta no map — a top bar agrega daqui
       if (!it.price && !it.price_min) it.price = fb.price;
-      if (!it.sold && !it.sold_30_days) it.sold = fb.sold;
+      if (it.sold == null && it.sold_30_days == null && fb.sold != null) it.sold = fb.sold;
       // estrela do card alimenta o filtro 💎 e o badge nos stubs
       if (!it.item_rating && fb.star) {
         it.item_rating = { rating_star: fb.star };
@@ -1007,7 +1007,7 @@
   // o item não foi capturado via API/SSR
   function domStats(card) {
     var t = card.innerText || '';
-    var price = 0, sold = 0, star = 0;
+    var price = 0, sold = null, star = 0;
     var pm = t.match(/R\$\s*([\d.]+,\d{2})/);
     if (pm) price = parseFloat(pm[1].replace(/\./g, '').replace(',', '.'));
     var sm = t.match(/(\d+(?:[.,]\d+)?)\s*(mil)?\+?\s*Vendido/i);

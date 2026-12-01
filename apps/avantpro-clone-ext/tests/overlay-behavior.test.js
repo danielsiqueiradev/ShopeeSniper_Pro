@@ -6,7 +6,7 @@ const { runInNewContext } = require('node:vm');
 
 const source = readFileSync(path.join(__dirname, '../src/content_overlay.js'), 'utf8');
 const overlay = source.replace(/\}\)\(\);\s*$/, `
-  globalThis.state = { autoTrackOpportunities, exportCSV, items, maybeRenderDrawer, ratings };
+  globalThis.state = { autoTrackOpportunities, decorateVisibleCards, exportCSV, items, maybeRenderDrawer, ratings };
 })();`);
 const product = (id) => 'https://fixture.invalid/product/1/' + id;
 
@@ -44,7 +44,7 @@ function fixture(paused = false) {
   runInNewContext(overlay, ctx);
   messages.length = 0;
   return {
-    ...ctx.state, location, messages, reply, fields,
+    ...ctx.state, location, messages, reply, fields, links,
     receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
     drawer: () => drawer, csv: () => csv.text()
   };
@@ -127,4 +127,26 @@ test('CSV prefers passive sales to the PDP snapshot regardless of arrival order'
   browser.exportCSV();
   const rows = (await browser.csv()).split('\n').slice(1);
   assert.deepEqual(rows.map((row) => row.split(';')[4]), ['20', '30', '10']);
+});
+
+test('CSV leaves price-only DOM sales blank but keeps an explicit zero', async () => {
+  const browser = fixture();
+  const card = (id, innerText) => ({
+    href: product(id), innerText, closest: () => null, matches: () => true,
+    querySelector: (selector) => selector === '.ssp-badge' ? {} : null,
+    classList: { remove() {} }
+  });
+  browser.links.splice(0, 1,
+    card(1, 'Fixture\nR$ 20,00'),
+    card(2, 'Fixture\n0 Vendidos'),
+    card(3, 'Fixture\n7 Vendidos'),
+    card(4, 'Fixture\n5 Vendidos'));
+  browser.items.set('4', { itemid: 4, sold_30_days: 0 });
+  browser.decorateVisibleCards();
+  browser.exportCSV();
+  const sales = Object.fromEntries((await browser.csv()).split('\n').slice(1).map((row) => {
+    const columns = row.split(';');
+    return [columns[0], columns[4]];
+  }));
+  assert.deepEqual(sales, { 1: '', 2: '0', 3: '7', 4: '0' });
 });
