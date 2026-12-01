@@ -63,7 +63,7 @@
     var id = String(it.itemid || it.item_id);
     if (!trackerOn && !tracked[id]) return; // tracker pausado: só permite remover
     if (tracked[id]) delete tracked[id];
-    else tracked[id] = { name: it.name || '', shopid: it.shopid,
+    else tracked[id] = { name: it.name || '', shopid: it.shopid, ean: it.ean,
                          at: Date.now() };
     saveTracked();
     updatePins();
@@ -837,7 +837,7 @@
       var it = items.get(ids.itemid);
       if (!it || !isOppCandidate(it)) return;
       tracked[ids.itemid] = { name: it.name || nameFromUrl(a.href) || '',
-                              shopid: it.shopid, at: Date.now() };
+                              shopid: it.shopid, ean: it.ean, at: Date.now() };
       pushTrack(ids.itemid, true, it);
       added++;
     });
@@ -1059,14 +1059,17 @@
   // existem local sobem pro server, itens de outros PCs baixam pra cá
   chrome.runtime.onMessage.addListener(function (msg) {
     if (msg && msg.type === 'SSP_TRACK_RESULT') {
+      if (!Array.isArray(msg.items)) return;
       var remoteIds = {};
-      (msg.items || []).forEach(function (r) {
+      msg.items.forEach(function (r) {
         var rid = String(r.item_id);
         remoteIds[rid] = 1;
         if (!tracked[rid]) {
           tracked[rid] = { name: r.name || '', shopid: r.shop_id,
                            ean: r.ean || null,
                            at: new Date(r.created_at).getTime() };
+        } else if (!tracked[rid].ean && r.ean) {
+          tracked[rid].ean = r.ean;
         }
       });
       // remoto é autoridade: item local que sumiu do server e já passou
@@ -1093,11 +1096,9 @@
       // limpeza: sinal MONITOR, ou sem dados — mas item trackado há
       // menos de 48h ganha carência (ainda não teve revisita p/ gerar
       // snapshot)
-      var scores = msg.scores || {};
+      var scores = msg.scores;
       var pn = document.getElementById('ssp-trkpanel');
-      // se a consulta veio vazia (rede/supabase falhou), não apaga nada —
-      // "nenhuma linha" é diferente de "consulta quebrou"
-      if (Object.keys(tracked).length && !Object.keys(scores).length) {
+      if (!scores) {
         window.alert('Não consegui consultar os scores no Supabase — ' +
           'nada foi removido. Tenta de novo em instantes.');
         if (pn) renderTrackedPanel(pn);
