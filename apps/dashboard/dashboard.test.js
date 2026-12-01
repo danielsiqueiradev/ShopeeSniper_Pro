@@ -18,7 +18,7 @@ function dashboard(fetch) {
   }
   const app = runInNewContext(
     script.split('// ---------- UI ----------')[0] +
-      'return { sb, state, itemInfo, renderTracked, renderPipeline }; })();',
+      'return { sb, state, itemInfo, renderTracked, renderPipeline, renderKpis }; })();',
     {
       Date: TestDate, fetch, setInterval() {},
       document: { querySelector: node, querySelectorAll: () => [] }
@@ -96,4 +96,23 @@ test('the pipeline renders saved statuses and escapes product names', () => {
   app.state.costs[1] = { status: 'cotando' };
   app.renderPipeline();
   assert.match(app.node('#pipe').innerHTML, /Cotando<\/h4><div class="pcard"[^>]*><b>Jogo &lt;kit&gt;<\/b>/);
+});
+
+test('30-day KPIs distinguish known zero, unknown, and partial coverage', () => {
+  const app = dashboard();
+  app.state.trk = [{ item_id: 1 }, { item_id: 2 }, { item_id: 3 }];
+  app.state.snaps[1] = [{ sold_30_days: 10, price: 20 }];
+  app.state.snaps[2] = [{ sold_30_days: 0 }];
+  app.state.snaps[3] = [{ historical_sold: 500, price: 20 }];
+  app.renderKpis();
+  assert.equal(app.node('#k-vol').textContent, '10');
+  assert.equal(app.node('#k-vol-label').textContent, 'vendas 30d (2/3 produtos)');
+  assert.equal(app.node('#k-rev').textContent, 'R$ 200,00');
+  assert.equal(app.node('#k-rev-label').textContent, 'receita 30d (1/3 produtos)');
+
+  delete app.state.snaps[1];
+  app.renderKpis();
+  assert.equal(app.node('#k-vol').textContent, '0');
+  assert.equal(app.node('#k-rev').textContent, '—');
+  assert.equal(app.node('#k-rev-label').textContent, 'receita 30d (0/3 produtos)');
 });

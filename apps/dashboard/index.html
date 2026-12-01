@@ -117,8 +117,8 @@
 <header>
   <span class="brand">🎯 ShopeeSniper</span>
   <span class="kpi"><b id="k-items">—</b><i>trackados</i></span>
-  <span class="kpi"><b id="k-vol">—</b><i>vendas 30d</i></span>
-  <span class="kpi"><b id="k-rev">—</b><i>receita 30d</i></span>
+  <span class="kpi"><b id="k-vol">—</b><i id="k-vol-label">vendas 30d</i></span>
+  <span class="kpi"><b id="k-rev">—</b><i id="k-rev-label">receita 30d</i></span>
   <span class="kpi"><b id="k-brecha">—</b><i>com brecha</i></span>
   <span class="kpi"><b id="k-quente">—</b><i>quentes 7d</i></span>
   <span class="kpi"><b id="k-snap">—</b><i>último snapshot</i></span>
@@ -578,16 +578,22 @@
 
   function renderKpis() {
     var infos = state.trk.map(itemInfo);
-    var vol = 0, rev = 0, nb = 0, nq = 0, lastSnap = null;
+    var vol = 0, rev = 0, volCount = 0, revCount = 0, nb = 0, nq = 0, lastSnap = null;
     infos.forEach(function (i) {
-      vol += i.vendidos || 0; rev += i.receita || 0;
+      if (i.vendidos != null) { vol += i.vendidos; volCount++; }
+      if (i.receita != null) { rev += i.receita; revCount++; }
       if (i.brecha) nb++; if (i.quente) nq++;
       var d = i.latest.snapshot_date;
       if (d && (!lastSnap || d > lastSnap)) lastSnap = d;
     });
     $('#k-items').textContent = nn(state.trk.length);
-    $('#k-vol').textContent = nn(vol);
-    $('#k-rev').textContent = brl(rev);
+    function coverage(count) {
+      return count < infos.length ? ' (' + count + '/' + infos.length + ' produtos)' : '';
+    }
+    $('#k-vol').textContent = nn(volCount || !infos.length ? vol : null);
+    $('#k-vol-label').textContent = 'vendas 30d' + coverage(volCount);
+    $('#k-rev').textContent = brl(revCount || !infos.length ? rev : null);
+    $('#k-rev-label').textContent = 'receita 30d' + coverage(revCount);
     $('#k-brecha').textContent = nn(nb);
     $('#k-quente').textContent = nn(nq);
     $('#k-snap').textContent = lastSnap || '—';
