@@ -315,17 +315,34 @@
     if (opts.headers) { Object.assign(h, opts.headers); delete opts.headers; }
     var r = await fetch(S.url + '/rest/v1' + path,
                         Object.assign({ headers: h }, opts));
-    if (!r.ok) throw new Error('HTTP ' + r.status + ' em ' + path.split('?')[0]);
+    if (!r.ok) {
+      var error = new Error('HTTP ' + r.status + ' em ' + path.split('?')[0]);
+      if (r.status === 404) {
+        var detail = await r.json().catch(function () { return null; });
+        error.code = detail && detail.code;
+      }
+      throw error;
+    }
     var body = await r.text();
     if (body) return JSON.parse(body);
     return (opts.method || 'GET').toUpperCase() === 'GET' ? [] : null;
   }
   // PostgREST in.() tem limite de URL — divide em blocos
-  async function sbIn(path, ids, chunk) {
+  async function sbIn(path, ids, chunk, pageSize) {
     var out = [];
     for (var i = 0; i < ids.length; i += (chunk || 60)) {
       var part = ids.slice(i, i + (chunk || 60));
-      out = out.concat(await sb(path.replace('IN_LIST', part.join(','))));
+      var query = path.replace('IN_LIST', part.join(','));
+      if (!pageSize) {
+        out = out.concat(await sb(query));
+        continue;
+      }
+      for (var offset = 0;;) {
+        var page = await sb(query + '&limit=' + pageSize + '&offset=' + offset);
+        if (!page || !page.length) break;
+        out.push.apply(out, page);
+        offset += page.length;
+      }
     }
     return out;
   }
@@ -345,7 +362,7 @@
       var res = await Promise.all([
         sbIn('/product_daily_snapshots?item_id=in.(IN_LIST)' +
              '&select=item_id,snapshot_date,price,sold_30_days,historical_sold,rating_star,rating_count,stock' +
-             '&order=item_id,snapshot_date.desc&limit=20000', ids, 50),
+             '&order=item_id,snapshot_date.desc', ids, 50, 1000),
         sbIn('/monitored_products?item_id=in.(IN_LIST)&select=item_id,name,category_id,shop_id&limit=5000', ids, 60),
         sbIn('/item_costs?item_id=in.(IN_LIST)&select=*', ids, 60)
           .catch(function () { return []; }), // tabela ainda não migrada → segue
@@ -631,7 +648,11 @@
              String(r.t.item_id).indexOf(q) !== -1;
     });
 
-    rows.sort(function (a, b) { return metaOf(b.i)[sort] - metaOf(a.i)[sort]; });
+    function compareRows(a, b) {
+      var order = metaOf(b.i)[sort] - metaOf(a.i)[sort];
+      return sort === 'rating' ? -order : order;
+    }
+    rows.sort(compareRows);
 
     var body = '';
     var lastGroup = null;
@@ -660,14 +681,14 @@
       rows.sort(function (a, b) {
         var d = (famStats[fams[b.t.item_id]].vol || 0) -
                 (famStats[fams[a.t.item_id]].vol || 0);
-        return d || metaOf(b.i)[sort] - metaOf(a.i)[sort];
+        return d || compareRows(a, b);
       });
     }
     if (clus) {
       rows.sort(function (a, b) {
         var d = (clus.stats[clus.label[b.t.item_id]].vol || 0) -
                 (clus.stats[clus.label[a.t.item_id]].vol || 0);
-        return d || metaOf(b.i)[sort] - metaOf(a.i)[sort];
+        return d || compareRows(a, b);
       });
     }
     rows.forEach(function (r) {
@@ -820,6 +841,7 @@
     $('#f-lead').value = c.lead_time_days || '';
     $('#f-sup').value = c.supplier_url || '';
     $('#f-notes').value = c.notes || '';
+    $('#f-save').textContent = '💾 Salvar';
     renderRoi(i);
     $('#ficha').hidden = false;
   }
@@ -856,38 +878,38 @@
         scen;
   }
   async function saveCost() {
-    if (!fichaId) return;
+    var itemId = fichaId;
+    if (!itemId) return;
     var num = function (sel) {
       var v = $(sel).value.trim();
       return v === '' ? null : Number(v);
     };
     try {
+      var cost = {
+        item_id: Number(itemId),
+        status: $('#f-status').value,
+        unit_cost: num('#f-cost'),
+        buy_freight: num('#f-frete') || 0,
+        moq: num('#f-moq') || 1,
+        lead_time_days: num('#f-lead'),
+        supplier_url: $('#f-sup').value.trim() || null,
+        notes: $('#f-notes').value.trim() || null,
+        updated_at: new Date().toISOString()
+      };
       await sb('/item_costs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json',
                    'Prefer': 'resolution=merge-duplicates' },
-        body: JSON.stringify({
-          item_id: Number(fichaId),
-          status: $('#f-status').value,
-          unit_cost: num('#f-cost'),
-          buy_freight: num('#f-frete') || 0,
-          moq: num('#f-moq') || 1,
-          lead_time_days: num('#f-lead'),
-          supplier_url: $('#f-sup').value.trim() || null,
-          notes: $('#f-notes').value.trim() || null,
-          updated_at: new Date().toISOString()
-        })
+        body: JSON.stringify(cost)
       });
-      state.costs[fichaId] = {
-        item_id: Number(fichaId), status: $('#f-status').value,
-        unit_cost: num('#f-cost'), buy_freight: num('#f-frete') || 0,
-        moq: num('#f-moq') || 1, lead_time_days: num('#f-lead'),
-        supplier_url: $('#f-sup').value.trim() || null,
-        notes: $('#f-notes').value.trim() || null
-      };
+      state.costs[itemId] = cost;
       renderTracked();
-      $('#f-save').textContent = '✔ salvo';
-      setTimeout(function () { $('#f-save').textContent = '💾 Salvar'; }, 1200);
+      if (fichaId === itemId) {
+        $('#f-save').textContent = '✔ salvo';
+        setTimeout(function () {
+          if (fichaId === itemId) $('#f-save').textContent = '💾 Salvar';
+        }, 1200);
+      }
     } catch (e) {
       err('Erro ao salvar custo — rodou a migration 007? ' + e.message);
     }
@@ -995,21 +1017,24 @@
 
   async function renderOpps() {
     err('Carregando oportunidades…');
+    var request = state.oppsRequest;
     try {
-      if (!state.oppsRows) {
+      if (!request) {
         // só os sinais bons — MONITOR = incumbente, não é oportunidade
         // e ficava poluindo a aba com os fantasmas sem nome
-        state.oppsRows = await sb('/vw_breach_opportunities?select=*' +
+        request = state.oppsRequest = sb('/vw_breach_opportunities?select=*' +
           '&sinal=in.(OPORTUNIDADE,BOM%20SINAL)' +
           '&order=opportunity_score.desc&limit=500');
       }
+      var oppsRows = await request;
+      if (state.oppsRequest !== request) return;
       var q = ($('#o-search').value || '').toLowerCase();
       var sF = $('#o-sinal').value, sort = $('#o-sort').value;
       var group = $('#o-group').value;
       var META = { score: 'opportunity_score', vendidos: 'sold_30_days',
                    receita: 'receita_30d', rating: 'product_rating',
                    delta7: 'vendas_ultimos_7d' };
-      var rows = state.oppsRows.filter(function (r) {
+      var rows = oppsRows.filter(function (r) {
         // item sem nome não é estudável — escondido por padrão até a
         // PDP ser visitada e o nome ser preenchido no banco
         if (!$('#o-noname').checked && !r.name) return false;
@@ -1089,7 +1114,7 @@
         '<th class="num">Lucro/un</th><th class="num">CMV teto</th><th class="num">Rating</th>' +
         '<th>Por quê</th><th>Sinal</th><th></th></tr>';
       $('#tbl-opps tbody').innerHTML = body ||
-        '<tr><td colspan="12" class="muted">view vazia — rode a migration 006</td></tr>';
+        '<tr><td colspan="12" class="muted">Nenhuma oportunidade encontrada.</td></tr>';
       document.querySelectorAll('#tbl-opps .otrack').forEach(function (b) {
         b.onclick = async function () {
           b.disabled = true; b.textContent = '…';
@@ -1110,8 +1135,11 @@
       });
       err('');
     } catch (e) {
-      err('View não encontrada ou erro: ' + e.message +
-          ' — rode database/migrations/006_recalibrate_signals.sql no SQL Editor');
+      if (state.oppsRequest !== request) return;
+      state.oppsRequest = null;
+      var missing = e.code === 'PGRST205' || e.code === '42P01';
+      err('Erro ao carregar oportunidades: ' + e.message +
+          (missing ? ' — confira database/migrations/006_recalibrate_signals.sql' : ''));
     }
   }
 
@@ -1504,7 +1532,8 @@
   }
   function csvCell(v) {
     var t = v == null ? '' : String(v);
-    return /[;"\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+    if (typeof v === 'string' && /^(?:[\t\r\n]|\s*[=+@-])/.test(t)) t = "'" + t;
+    return /[;"\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
   }
 
   // ---------- varredura: ritual diário direto do site ----------
@@ -1622,8 +1651,9 @@
     };
   });
   $('#btn-refresh').onclick = function () {
-    load().then(function () {
-      if (state.view === 'opps') renderOpps();
+    state.oppsRequest = null;
+    return load().then(function () {
+      if (state.view === 'opps') return renderOpps();
       if (state.view === 'pipe') renderPipeline();
     });
   };

@@ -1,0 +1,143 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { test } = require('node:test');
+const { Script, runInNewContext } = require('node:vm');
+
+const script = readFileSync(join(__dirname, 'index.html'), 'utf8')
+  .split('<script>')[1].split('</script>')[0];
+
+function dashboard(fetch) {
+  const nodes = new Map();
+  function node(selector) {
+    if (!nodes.has(selector)) nodes.set(selector, { value: '' });
+    return nodes.get(selector);
+  }
+  const app = runInNewContext(
+    script.slice(0, script.lastIndexOf('  load().catch(')) +
+      'return { state, load, renderOpps, renderTracked, openFicha, saveCost, csvCell }; })();',
+    {
+      fetch, setInterval() {}, setTimeout() {},
+      document: {
+        querySelector: node, querySelectorAll: () => [],
+        getElementById: (id) => node('#' + id)
+      }
+    }
+  );
+  app.state.shops = {};
+  app.state.skuCounts = {};
+  node('#f-group').value = node('#o-group').value = 'none';
+  return { ...app, node };
+}
+
+test('the full dashboard script parses', () => {
+  assert.doesNotThrow(() => new Script(script));
+});
+
+test('Atualizar refetches Opportunities instead of reusing the cached list', async () => {
+  let oppsReads = 0;
+  const app = dashboard(async (url) => {
+    if (!url.includes('/vw_breach_opportunities?')) return Response.json([]);
+    oppsReads++;
+    return Response.json([{ item_id: 1, name: oppsReads === 1 ? 'Antes' : 'Depois' }]);
+  });
+  app.state.view = 'opps';
+  await app.renderOpps();
+  await app.renderOpps();
+  assert.equal(oppsReads, 1);
+  assert.match(app.node('#tbl-opps tbody').innerHTML, /Antes/);
+  await app.node('#btn-refresh').onclick();
+  assert.equal(oppsReads, 2);
+  assert.match(app.node('#tbl-opps tbody').innerHTML, /Depois/);
+});
+
+test('Opportunities mentions the migration only when PostgREST reports a missing relation', async () => {
+  const responses = [
+    Response.json([]),
+    new Response('', { status: 404 }),
+    Response.json({ code: 'PGRST205' }, { status: 404 })
+  ];
+  const app = dashboard(async () => responses.shift());
+  await app.renderOpps();
+  assert.match(app.node('#tbl-opps tbody').innerHTML, /Nenhuma oportunidade encontrada/);
+  assert.doesNotMatch(app.node('#tbl-opps tbody').innerHTML, /migration/);
+  app.state.oppsRequest = null;
+  await app.renderOpps();
+  assert.match(app.node('#err').innerHTML, /HTTP 404/);
+  assert.doesNotMatch(app.node('#err').innerHTML, /migration/);
+  await app.renderOpps();
+  assert.match(app.node('#err').innerHTML, /006_recalibrate_signals\.sql/);
+});
+
+test('tracked rating sorts upward, with unrated rows last, with or without grouping', () => {
+  const app = dashboard();
+  app.state.trk = [1, 2, 3].map((item_id) => ({ item_id, name: 'Tapete azul' }));
+  app.state.snaps[2] = [{ rating_star: 4.9 }];
+  app.state.snaps[3] = [{ rating_star: 3.9 }];
+  app.node('#f-sort').value = 'rating';
+  for (const group of ['none', 'familia', 'produto']) {
+    app.node('#f-group').value = group;
+    app.renderTracked();
+    const order = Array.from(
+      app.node('#tbl-tracked tbody').innerHTML.matchAll(/data-ficha="(\d+)"/g),
+      (match) => match[1]
+    );
+    assert.deepEqual(order, ['3', '2', '1']);
+  }
+});
+
+test('a pending cost save updates the submitted item even when another drawer opens', async () => {
+  let finish, submitted;
+  const app = dashboard((_url, opts) => {
+    submitted = JSON.parse(opts.body);
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  app.state.trk = [{ item_id: 1, name: 'Um' }, { item_id: 2, name: 'Dois' }];
+  app.state.costs[2] = { unit_cost: 12, status: 'observando' };
+  app.openFicha('1');
+  app.node('#f-cost').value = '25';
+  app.node('#f-notes').value = 'Primeiro item';
+  const pending = app.saveCost();
+
+  app.openFicha('2');
+  finish(new Response(null, { status: 204 }));
+  await pending;
+  assert.equal(submitted.item_id, 1);
+  assert.equal(app.state.costs[1].unit_cost, 25);
+  assert.equal(app.state.costs[1].notes, 'Primeiro item');
+  assert.equal(app.state.costs[2].unit_cost, 12);
+  assert.equal(app.node('#f-title').textContent, 'Dois');
+  assert.equal(app.node('#f-save').textContent, '💾 Salvar');
+});
+
+test('snapshot pagination continues when the server returns fewer rows than requested', async () => {
+  const snapshots = ['2026-01-03', '2026-01-02', '2026-01-01'].map((snapshot_date) => ({
+    item_id: 1, snapshot_date
+  }));
+  const offsets = [];
+  const app = dashboard(async (url) => {
+    if (url.includes('/tracked_items?')) return Response.json([{ item_id: 1 }]);
+    if (!url.includes('/product_daily_snapshots?') || url.includes('snapshot_date=eq.today'))
+      return Response.json([]);
+    const params = new URL(url).searchParams;
+    assert.equal(params.get('order'), 'item_id,snapshot_date.desc');
+    assert.equal(params.get('limit'), '1000');
+    const offset = Number(params.get('offset'));
+    offsets.push(offset);
+    return Response.json(snapshots.slice(offset, offset + 2));
+  });
+  await app.load();
+  assert.deepEqual(offsets, [0, 2, 3]);
+  assert.deepEqual(Array.from(app.state.snaps[1], (row) => row.snapshot_date),
+    snapshots.map((row) => row.snapshot_date));
+});
+
+test('CSV export escapes formula prefixes, separators and line breaks without changing numbers', () => {
+  const { csvCell } = dashboard();
+  for (const prefix of ['=', '+', '-', '@', '\t', ' =']) {
+    assert.equal(csvCell(prefix + 'text'), "'" + prefix + 'text');
+  }
+  assert.equal(csvCell('\rtext'), '"\'\rtext"');
+  assert.equal(csvCell('Nome; "Extra"'), '"Nome; ""Extra"""');
+  assert.equal(csvCell(-10), '-10');
+});
