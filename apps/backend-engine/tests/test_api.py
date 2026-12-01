@@ -116,6 +116,8 @@ def test_ingest_empty_payload():
         ("/api/v4/search/search_items", {"sold": 30, "sold_30_days": 0}, 0, None),
         ("/api/v4/search/search_items", {"sold": 30, "historical_sold": 0}, 30, 0),
         ("/api/v4/item/get", {"sold": 900}, None, 900),
+        ("/api/v4/item/get", {"sold": 30, "historical_sold": 900}, 30, 900),
+        ("/api/v4/item/get", {"sold": 900, "historical_sold": 900}, None, 900),
         ("/api/v4/pdp/get_pc?itemid=123",
          {"sold": 900, "sold_30_days": 30}, 30, 900),
     ],

@@ -134,10 +134,11 @@ def sanitize_item(raw: dict[str, Any], *, sold_is_lifetime: bool = False) -> dic
         item["shopid"] = item["shop_id"]
     historical_sold = item.get("historical_sold")
     sold_30_days = item.get("sold_30_days")
+    sold = item.get("sold")
     if sold_is_lifetime and historical_sold is None:
-        historical_sold = item.get("sold")
-    if not sold_is_lifetime and sold_30_days is None:
-        sold_30_days = item.get("sold")
+        historical_sold = sold
+    elif sold_30_days is None and (not sold_is_lifetime or sold != historical_sold):
+        sold_30_days = sold
     item["historical_sold"] = historical_sold
     item["sold_30_days"] = sold_30_days
     return item
