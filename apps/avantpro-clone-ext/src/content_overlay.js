@@ -1172,10 +1172,10 @@
       var price = it ? (it.price || it.price_min || s.price || 0)
                      : (s.price || 0);
       var s30 = it ? monthlySales(it) : s.sold_30_days;
-      if (vol && s30) vol.textContent = n(s30);
-      if (rev && s30 && price) rev.textContent = brl(s30 * price);
+      if (vol && s30 != null) vol.textContent = n(s30);
+      if (rev && s30 != null && price) rev.textContent = brl(s30 * price);
       if (stk && s.stock != null) stk.textContent = n(s.stock);
-      if (vel && s30) {
+      if (vel && s30 != null) {
         var age2 = it && it.age_days;
         var win2 = age2 != null ? Math.min(30, Math.max(age2, 1)) : 30;
         vel.textContent = (s30 / win2).toFixed(1);
@@ -1405,7 +1405,7 @@
   function entryPlanHTML(it, itemid) {
     var shop = shops.get(String(it.shopid)) || {};
     var price = it.price || it.price_min || 0;
-    var sold = monthlySales(it) ?? 0;
+    var sold = monthlySales(it);
     var rating = (it.item_rating || {}).rating_star;
     var rc = (it.item_rating || {}).rating_count;
     var rcount = Array.isArray(rc)
@@ -1491,7 +1491,7 @@
     var age = it.age_days;
     var win = age != null ? Math.min(30, Math.max(age, 1)) : 30;
     var hist = it.historical_sold || 0;
-    var vel30 = sold ? (sold / win).toFixed(1) : null;
+    var vel30 = sold != null ? (sold / win).toFixed(1) : null;
     var velLife = age ? (hist / Math.max(age, 1)).toFixed(1) : null;
     var econ = price
       ? '<div class="ssp-grid">' +
@@ -1507,9 +1507,9 @@
           win + 'd) vs <b id="ssp-pd-vlife">' + (velLife || '—') +
           '</b>/d</span>' +
         '<span>Vol. 30d: <b id="ssp-pd-vol">' +
-          (sold ? n(sold) : '—') + '</b></span>' +
+          (sold != null ? n(sold) : '—') + '</b></span>' +
         '<span>Receita 30d: <b id="ssp-pd-rev">' +
-          (sold ? brl(sold * price) : '—') + '</b></span>' +
+          (sold != null ? brl(sold * price) : '—') + '</b></span>' +
         '</div>' +
         '<div class="ssp-row ssp-delta ssp-delta-pdp" data-itemid="' +
           itemid + '"><span>📈 24h: <i>carregando…</i></span></div>' +

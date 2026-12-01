@@ -172,3 +172,25 @@ test('search volume and opportunity eligibility use the fallback loaded on a PDP
   assert.match(browser.bar.innerHTML, /<b>0<\/b><i>Vol\. 30d<\/i>/);
   assert.equal(browser.isOppCandidate(item), false);
 });
+
+test('PDP renders measured zero in volume, revenue and pace instead of the older snapshot', () => {
+  const browser = fixture();
+  browser.items.set('2', { itemid: 2, price: 20, sold: 0 });
+  browser.maybeRenderDrawer();
+  const expected = { vol: '0', rev: 'R$ 0,00', vel: '0.0' };
+  for (const [field, value] of Object.entries(expected)) {
+    assert.ok(browser.drawer().innerHTML.includes('id="ssp-pd-' + field + '">' + value + '</b>'));
+    browser.fields.set('#ssp-pd-' + field, { textContent: '—' });
+  }
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 2, stats: { sold_30_days: 45 } });
+  for (const [field, value] of Object.entries(expected)) {
+    assert.equal(browser.fields.get('#ssp-pd-' + field).textContent, value);
+  }
+
+  browser.location.href = product(3);
+  browser.items.set('3', { itemid: 3, price: 20 });
+  browser.maybeRenderDrawer();
+  for (const field of Object.keys(expected)) {
+    assert.ok(browser.drawer().innerHTML.includes('id="ssp-pd-' + field + '">—</b>'));
+  }
+});
