@@ -102,6 +102,27 @@ def test_ingest_normalizes_prices():
     assert body["supabase"] is None
 
 
+@pytest.mark.parametrize(
+    "route, price, sold_fields, expected_lifetime",
+    [
+        ("/api/v4/search/search_items", 49.90, {}, None),
+        ("/api/v4/search/search_items", 50, {"historical_sold": 0}, 0),
+        ("overlay/normalized-items", 49.90, {"historical_sold": None}, None),
+        ("overlay/normalized-items", 150_000, {"historical_sold": None}, None),
+    ],
+)
+def test_ingest_preserves_prices_in_reais_with_no_models(route, price, sold_fields, expected_lifetime):
+    r = client.post("/ingest/payload", json={
+        "route": route,
+        "payload": {"items": [{"itemid": 123, "price": price, "models": None, **sold_fields}]},
+    })
+    assert r.status_code == 200
+    snap = r.json()["snapshots"][0]
+    assert snap["models"] is None
+    assert snap["price"] == price
+    assert snap["historical_sold"] == expected_lifetime
+
+
 def test_ingest_empty_payload():
     r = client.post("/ingest/payload", json={
         "route": "/api/v4/search/search_items", "payload": {}})

@@ -1,6 +1,6 @@
 """Router /ingest — recebe payloads passivos capturados pela extensão.
 
-Normaliza preços (÷100000), extrai itens/ratings das rotas v4 conhecidas e,
+Normaliza preços brutos (÷100000), extrai itens/ratings das rotas v4 e,
 se o Supabase estiver configurado, faz upsert atômico via RPC
 ingest_shopee_batch.
 """
@@ -46,7 +46,11 @@ async def ingest_payload(body: InterceptedPayload) -> IngestResult:
     """Recebe um evento interceptado, normaliza e persiste snapshots."""
     raw_items = extract_items(body.payload)
     sold_is_lifetime = body.route.split("?", 1)[0].endswith(PDP_ROUTES)
-    items = [sanitize_item(i, sold_is_lifetime=sold_is_lifetime) for i in raw_items]
+    prices_in_reais = body.route == "overlay/normalized-items"
+    items = [
+        sanitize_item(i, sold_is_lifetime=sold_is_lifetime, prices_in_reais=prices_in_reais)
+        for i in raw_items
+    ]
     ratings = extract_ratings(body.payload)
 
     snapshots = [
