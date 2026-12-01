@@ -317,7 +317,8 @@
                         Object.assign({ headers: h }, opts));
     if (!r.ok) throw new Error('HTTP ' + r.status + ' em ' + path.split('?')[0]);
     var body = await r.text();
-    return body ? JSON.parse(body) : null;
+    if (body) return JSON.parse(body);
+    return (opts.method || 'GET').toUpperCase() === 'GET' ? [] : null;
   }
   // PostgREST in.() tem limite de URL — divide em blocos
   async function sbIn(path, ids, chunk) {

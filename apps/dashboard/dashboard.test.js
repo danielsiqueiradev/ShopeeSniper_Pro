@@ -44,6 +44,17 @@ test('empty PostgREST success is not a JSON error; JSON reads still work', async
   assert.equal((await app.sb('/tracked_items'))[0].item_id, 1);
 });
 
+test('empty successful PostgREST list reads return empty arrays', async () => {
+  const app = dashboard(async () =>
+    new Response(null, { status: 200, headers: { 'Content-Length': '0' } }));
+  const tracked = await app.sb('/tracked_items');
+  const opportunities = await app.sb('/vw_breach_opportunities', { method: 'GET' });
+  for (const rows of [tracked, opportunities]) {
+    assert.ok(Array.isArray(rows));
+    assert.equal(rows.length, 0);
+  }
+});
+
 test('weekly sales use lifetime deltas, but 30-day sales never use the lifetime total', () => {
   const { state, itemInfo } = dashboard();
   state.snaps[1] = [
