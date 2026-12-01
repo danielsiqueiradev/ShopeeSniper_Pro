@@ -191,6 +191,10 @@
 
   function n(v) { return (v == null || isNaN(v)) ? '—' : Number(v).toLocaleString('pt-BR'); }
 
+  function monthlySales(it) {
+    return it.sold_30_days ?? it.sold ?? it.snapshot_sold_30_days;
+  }
+
   // "mesmo produto" entre lojas, em duas camadas:
   //  1) mesma imagem principal (hash da foto ~ identificador do produto)
   //  2) título com word-set parecido (Jaccard >= 0.5 — ordem não importa)
@@ -1153,8 +1157,7 @@
       var it = items.get(itemid);
       if (!s) return;
       if (it) {
-        if (it.sold_30_days == null && s.sold_30_days != null)
-          it.sold_30_days = s.sold_30_days;
+        if (s.sold_30_days != null) it.snapshot_sold_30_days = s.sold_30_days;
         if (it.stock == null && s.stock != null) it.stock = s.stock;
         if (it.historical_sold == null && s.historical_sold != null)
           it.historical_sold = s.historical_sold;
@@ -1168,7 +1171,7 @@
       var vlf = drawer.querySelector('#ssp-pd-vlife');
       var price = it ? (it.price || it.price_min || s.price || 0)
                      : (s.price || 0);
-      var s30 = s.sold_30_days || 0;
+      var s30 = it ? monthlySales(it) : s.sold_30_days;
       if (vol && s30) vol.textContent = n(s30);
       if (rev && s30 && price) rev.textContent = brl(s30 * price);
       if (stk && s.stock != null) stk.textContent = n(s.stock);
@@ -1402,7 +1405,7 @@
   function entryPlanHTML(it, itemid) {
     var shop = shops.get(String(it.shopid)) || {};
     var price = it.price || it.price_min || 0;
-    var sold = it.sold || it.sold_30_days || 0;
+    var sold = monthlySales(it) ?? 0;
     var rating = (it.item_rating || {}).rating_star;
     var rc = (it.item_rating || {}).rating_count;
     var rcount = Array.isArray(rc)
@@ -1611,7 +1614,7 @@
     var rows = Array.from(items.values()).map(function (it) {
       var rating = (it.item_rating && it.item_rating.rating_star) || '';
       return [it.itemid, it.shopid, '"' + String(it.name || '').replace(/"/g, '""') + '"',
-        it.price || it.price_min || '', it.sold_30_days ?? it.sold ?? '', it.historical_sold || '',
+        it.price || it.price_min || '', monthlySales(it) ?? '', it.historical_sold || '',
         it.stock != null ? it.stock : '', it.created_date || '', it.age_days != null ? it.age_days : '',
         rating, isTracked(it.itemid || it.item_id) ? 1 : 0].join(';');
     }).join('\n');

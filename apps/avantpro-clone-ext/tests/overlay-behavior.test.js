@@ -111,3 +111,20 @@ test('CSV exports monthly sales, falling back to sold while preserving zero and 
   assert.notEqual(col, -1);
   assert.deepEqual(rows.map((row) => row.split(';')[col]), ['0', '23', '15', '']);
 });
+
+test('CSV prefers passive sales to the PDP snapshot regardless of arrival order', async () => {
+  const browser = fixture();
+  const capture = (id, sold) => browser.receive({ data: { item: { itemid: id, sold } } });
+  const snapshot = (id) => browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: id,
+    stats: { sold_30_days: 10 } });
+  capture(1, 20);
+  snapshot(1);
+  capture(2);
+  snapshot(2);
+  capture(2, 30);
+  capture(3);
+  snapshot(3);
+  browser.exportCSV();
+  const rows = (await browser.csv()).split('\n').slice(1);
+  assert.deepEqual(rows.map((row) => row.split(';')[4]), ['20', '30', '10']);
+});
