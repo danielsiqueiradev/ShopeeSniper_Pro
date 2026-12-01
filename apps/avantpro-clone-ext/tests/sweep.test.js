@@ -206,6 +206,24 @@ test('monthly sweep rotates past the cap without requiring any sales to be saved
   assert.deepEqual(Array.from(thirdRun.urls), urls.slice(0, 20));
 });
 
+test('retrying more than 20 searches preserves history for the searches left out of the batch', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const urls = Array.from({ length: 41 }, (_, i) => 'https://shopee.com.br/search?keyword=item' + (i + 1));
+  const selection = urls.slice(0, 40);
+  async function run(searches) {
+    const result = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: searches });
+    for (let i = 0; i < result.queued; i++) await browser.tick();
+    return Array.from(result.urls);
+  }
+
+  assert.deepEqual(await run(selection), urls.slice(0, 20));
+  assert.deepEqual(await run(selection), urls.slice(20, 40));
+  assert.deepEqual(await run(selection), urls.slice(0, 20));
+  assert.deepEqual(await run(urls), urls.slice(40));
+  assert.deepEqual(await run(selection), urls.slice(20, 40));
+});
+
 test('dashboard groups tracked keywords and reports measured monthly coverage from snapshots', async () => {
   const state = {
     trk: [
