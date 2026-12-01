@@ -86,6 +86,7 @@ primeiro, texto fallback. Sem conferência não entra: token único não é
 evidência; marca/IP ≠ produto (garrafa Patrulha ≠ pelúcia Patrulha).
 Viabilidade: preço vs CMV Teto → viáveis em item_costs (unit_cost,
 supplier_url, notes) → status 'cotando'. MOQ/prazo/frete → notes.
+Compra concluída → uma avaliação em supplier_purchase_ratings (ver ops/README.md).
 
 NÚMEROS: Pós-Shopee = preço−comissão−taxa−frete−imposto−ads;
 CMV Teto = Pós×0,80; Lucro/un = Pós−custo; ROI = lucro÷custo;

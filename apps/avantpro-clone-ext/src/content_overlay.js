@@ -195,6 +195,11 @@
     return it.sold_30_days ?? it.sold ?? it.snapshot_sold_30_days;
   }
 
+  function escapeHTML(value) {
+    var entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(value).replace(/[&<>"']/g, function (c) { return entities[c]; });
+  }
+
   // "mesmo produto" entre lojas, em duas camadas:
   //  1) mesma imagem principal (hash da foto ~ identificador do produto)
   //  2) título com word-set parecido (Jaccard >= 0.5 — ordem não importa)
@@ -261,7 +266,8 @@
   // ======================================================================
   window.addEventListener('message', function (ev) {
     var d = ev.data;
-    if (!d || d.source !== 'SHOPEE_SNIPER_INTERCEPT') return;
+    if (!d || d.source !== 'SHOPEE_SNIPER_INTERCEPT' || typeof d.route !== 'string' ||
+        !d.payload || typeof d.payload !== 'object') return;
     try { handlePayload(d.route, d.payload); } catch (e) {
       console.warn('[ShopeeSniper] erro no payload', e);
     }
@@ -517,8 +523,8 @@
       stat('Itens', arr.length + (scoped ? '' : '*')) +
       stat('Vendedores', nSellers || '—') +
       stat('Repetidos', rep + '/' + arr.length) +
-      stat('Vol. 30d', n(vol30)) +
-      stat('Receita 30d', brl(rev30)) +
+      stat('Vol. 30d', escapeHTML(n(vol30))) +
+      stat('Receita 30d', escapeHTML(brl(rev30))) +
       stat('Faixa', pMin != null ? brl(pMin) + '–' + brl(pMax) : '—') +
       stat('Ticket médio', brl(priceN ? priceSum / priceN : 0)) +
       stat('Rating médio', ratN ? (ratSum / ratN).toFixed(2) + '★' : '—') +
@@ -657,15 +663,15 @@
           var st = trkStats[id];
           var meta = st
             ? '<span class="ssp-trk-meta">' +
-              (st.sold_30_days || st.historical_sold || 0) +
+              escapeHTML(st.sold_30_days || st.historical_sold || 0) +
               (st.sold_30_days ? '/30d' : ' total') + ' · ' + brl(st.price) +
               (st.rating_star ? ' · ' + Number(st.rating_star).toFixed(1) + '★' : '') +
               '</span>'
             : '';
           return '<div class="ssp-trk-row">' +
-            '<a href="' + urls[i] + '" target="_blank" rel="noopener">' +
-              (t.name || 'item ' + id) + '</a>' + meta +
-            '<button class="ssp-trk-x" data-id="' + id +
+            '<a href="' + escapeHTML(urls[i]) + '" target="_blank" rel="noopener">' +
+              escapeHTML(t.name || 'item ' + id) + '</a>' + meta +
+            '<button class="ssp-trk-x" data-id="' + escapeHTML(id) +
               '" title="parar de acompanhar">✕</button></div>';
         }).join('') + '</div>'
       : '<i>Nenhum item trackado — abra uma PDP e clique 📌 Track no drawer</i>';
@@ -1045,21 +1051,21 @@
 
     var chips = breachChips(it);
     var breachRow = chips.length
-      ? '<div class="ssp-row ssp-breach"><span>🚩 ' + chips.join(' · ') +
+      ? '<div class="ssp-row ssp-breach"><span>🚩 ' + escapeHTML(chips.join(' · ')) +
         '</span></div>'
       : '';
 
     return '' +
-      '<div class="ssp-row"><span>📅 ' + (it.created_date || '—') +
-        (age != null ? ' (' + age + 'd)' : '') + '</span>' +
-      '<span>⚡ ' + vel30 + velLbl + ' vs ' + velLife + '/d</span></div>' +
-      '<div class="ssp-row"><span>💰 30d: ' + brl(rev30) + '</span>' +
+      '<div class="ssp-row"><span>📅 ' + escapeHTML(it.created_date || '—') +
+        (age != null ? ' (' + escapeHTML(age) + 'd)' : '') + '</span>' +
+      '<span>⚡ ' + escapeHTML(vel30) + velLbl + ' vs ' + velLife + '/d</span></div>' +
+      '<div class="ssp-row"><span>💰 30d: ' + escapeHTML(brl(rev30)) + '</span>' +
       '<span>⭐ ' + starTxt + (rcount ? ' (' + n(rcount) + ')' : '') + '</span>' +
       '<span>📦 ' + n(it.stock) + ' un.</span></div>' +
       '<div class="ssp-row ssp-profit"><span>🧮 Pós-Shopee: ' + brl(gross) + '</span></div>' +
       '<div class="ssp-row ssp-cmv"><span>🎯 CMV Teto (20%): ' + brl(cmv) + '</span></div>' +
       breachRow +
-      '<div class="ssp-row ssp-delta" data-itemid="' + it.itemid + '">' +
+      '<div class="ssp-row ssp-delta" data-itemid="' + escapeHTML(it.itemid) + '">' +
         '<span>📈 24h: <i>carregando…</i></span></div>';
   }
 
@@ -1142,10 +1148,10 @@
       // atualiza todos os alvos com esse itemid — badge do card E
       // bloco do drawer (ambos exibem o mesmo delta)
       document.querySelectorAll(
-        '.ssp-delta[data-itemid="' + msg.itemid + '"]'
+        '.ssp-delta[data-itemid="' + CSS.escape(String(msg.itemid)) + '"]'
       ).forEach(function (el) {
         var txt = msg.sales != null ? '+' + msg.sales + ' vendas/dia' : 'sem baseline';
-        el.innerHTML = '<span>📈 24h: ' + txt + '</span>';
+        el.innerHTML = '<span>📈 24h: ' + escapeHTML(txt) + '</span>';
       });
       return;
     }
@@ -1297,6 +1303,7 @@
     }, 12000);
     drawer.querySelectorAll('.ssp-media-dl').forEach(function (b) {
       b.onclick = function () {
+        if (!isMediaUrl(b.dataset.url)) return;
         safeSend({ type: 'SSP_DOWNLOAD', url: b.dataset.url,
                    filename: b.dataset.name });
       };
@@ -1342,7 +1349,7 @@
     var totalStock = stocks.reduce(function (s, x) { return s + (x || 0); }, 0) || 1;
     var rows = models.map(function (m, i) {
       var share = ((stocks[i] || 0) / totalStock * 100).toFixed(0);
-      return '<tr><td>' + (m.name || m.model_name || '—') + '</td>' +
+      return '<tr><td>' + escapeHTML(m.name || m.model_name || '—') + '</td>' +
              '<td>' + brl(m.price) + '</td>' +
              '<td>' + n(stocks[i]) + '</td>' +
              '<td>' + share + '%</td></tr>';
@@ -1359,10 +1366,10 @@
     var missing = shop.rating_star == null;
     return '<div class="ssp-section"><h4>🏪 Vendedor</h4><div class="ssp-grid">' +
       '<span>Rating: <b>' + (shop.rating_star != null ? shop.rating_star.toFixed(2) + '★' : '—') + '</b></span>' +
-      '<span>Chat: <b>' + (shop.response_rate != null ? shop.response_rate + '%' : '—') + '</b></span>' +
-      '<span>Resp. média: <b>' + (shop.response_time || '—') + '</b></span>' +
+      '<span>Chat: <b>' + (shop.response_rate != null ? escapeHTML(shop.response_rate) + '%' : '—') + '</b></span>' +
+      '<span>Resp. média: <b>' + escapeHTML(shop.response_time || '—') + '</b></span>' +
       '<span>Seguidores: <b>' + n(shop.follower_count) + '</b></span>' +
-      '<span>Local: <b>' + loc + '</b></span>' +
+      '<span>Local: <b>' + escapeHTML(loc) + '</b></span>' +
       '</div>' + (missing ? '<i class="ssp-hint">🔎 Varrer/rolar até a loja carrega o resto</i>' : '') +
       '</div>';
   }
@@ -1497,22 +1504,22 @@
       ? '<div class="ssp-grid">' +
         '<span>Sobras/un: <b class="ssp-profit">' + brl(liq) + '</b></span>' +
         '<span>Fornecedor até: <b class="ssp-cmv">' + brl(cmv) + '</b></span>' +
-        '<span>📅 ' + (it.created_date || '—') +
-          (age != null ? ' (' + age + 'd)' : '') + '</span>' +
+        '<span>📅 ' + escapeHTML(it.created_date || '—') +
+          (age != null ? ' (' + escapeHTML(age) + 'd)' : '') + '</span>' +
         '<span>⭐ ' + (rating != null ? rating.toFixed(1) : '—') +
           (rcount ? ' (' + n(rcount) + ')' : '') + '</span>' +
         '<span>📦 <b id="ssp-pd-stock">' +
           (it.stock != null ? n(it.stock) : '—') + '</b> un.</span>' +
-        '<span>⚡ <b id="ssp-pd-vel">' + (vel30 || '—') + '</b>/d (' +
+        '<span>⚡ <b id="ssp-pd-vel">' + escapeHTML(vel30 || '—') + '</b>/d (' +
           win + 'd) vs <b id="ssp-pd-vlife">' + (velLife || '—') +
           '</b>/d</span>' +
         '<span>Vol. 30d: <b id="ssp-pd-vol">' +
-          (sold != null ? n(sold) : '—') + '</b></span>' +
+          (sold != null ? escapeHTML(n(sold)) : '—') + '</b></span>' +
         '<span>Receita 30d: <b id="ssp-pd-rev">' +
-          (sold != null ? brl(sold * price) : '—') + '</b></span>' +
+          (sold != null ? escapeHTML(brl(sold * price)) : '—') + '</b></span>' +
         '</div>' +
         '<div class="ssp-row ssp-delta ssp-delta-pdp" data-itemid="' +
-          itemid + '"><span>📈 24h: <i>carregando…</i></span></div>' +
+          escapeHTML(itemid) + '"><span>📈 24h: <i>carregando…</i></span></div>' +
         '<i class="ssp-hint">' + feeTxt + '</i>'
       : '';
     if (price && cmv <= 0) {
@@ -1541,8 +1548,8 @@
     }
 
     var lis = moves.map(function (m) {
-      return '<li class="sev-' + m.sev + '"><b>' + m.tag + ' ' + m.title +
-             '</b><span>' + m.act + '</span></li>';
+      return '<li class="sev-' + m.sev + '"><b>' + m.tag + ' ' + escapeHTML(m.title) +
+             '</b><span>' + escapeHTML(m.act) + '</span></li>';
     }).join('');
     return '<div class="ssp-section"><h4>⚔️ Plano de Entrada</h4>' +
       econ +
@@ -1582,25 +1589,33 @@
       .map(function (s) { return s + ' ' + dist[s]; }).join(' · ');
     return '<div class="ssp-section"><h4>😤 Pain Miner (1–3★)</h4>' +
       '<p>' + pains.neg + ' reviews negativas capturadas' +
-      (distTxt ? ' · ' + distTxt : '') + '</p>' +
+      (distTxt ? ' · ' + escapeHTML(distTxt) : '') + '</p>' +
       '<ul class="ssp-pain">' + (lines || '<li>sem padrões ainda</li>') + '</ul>' +
       (pains.neg < 10 ? '<i class="ssp-hint">clica nas estrelas 1–3 na seção de avaliações pra minerar mais</i>' : '') +
       '</div>';
+  }
+
+  function isMediaUrl(value) {
+    if (typeof value !== 'string') return false;
+    try {
+      var protocol = new URL(value).protocol;
+      return protocol === 'https:' || protocol === 'http:';
+    } catch (e) { return false; }
   }
 
   function mediaHTML(it) {
     var imgs = (it.images || []).map(function (h) {
       return { url: 'https://cf.shopee.com.br/file/' + h, name: 'img_' + h + '.jpg' };
     });
-    if (it.video_info_list) {
+    if (Array.isArray(it.video_info_list)) {
       it.video_info_list.forEach(function (v) {
-        var url = v.default_format && v.default_format.url;
-        if (url) imgs.push({ url: url, name: 'video_' + (v.vid || 'p') + '.mp4' });
+        var url = v && v.default_format && v.default_format.url;
+        if (isMediaUrl(url)) imgs.push({ url: url, name: 'video_' + (v.vid || 'p') + '.mp4' });
       });
     }
     var btns = imgs.map(function (m) {
-      return '<button class="ssp-btn ssp-media-dl" data-url="' + m.url +
-             '" data-name="' + m.name + '">⬇ ' + m.name.slice(0, 18) + '</button>';
+      return '<button class="ssp-btn ssp-media-dl" data-url="' + escapeHTML(m.url) +
+             '" data-name="' + escapeHTML(m.name) + '">⬇ ' + escapeHTML(m.name.slice(0, 18)) + '</button>';
     }).join('');
     return '<div class="ssp-section"><h4>📸 Mídia (' + imgs.length + ')</h4>' +
       '<div class="ssp-media">' + (btns || '—') + '</div></div>';
