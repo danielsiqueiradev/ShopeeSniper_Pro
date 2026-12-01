@@ -132,6 +132,7 @@ def test_ingest_uses_declared_unit_for_item_and_model_prices(unit, item_price, m
     r = client.post("/ingest/payload", json={
         "route": "/api/v4/item/get",
         "price_unit": unit,
+        "captured_at": 1796121506,
         "payload": {"data": {"item": {
             "itemid": 123, "price": 100_000,
             "models": [{"modelid": 1, "price": 49_000}],
@@ -141,6 +142,29 @@ def test_ingest_uses_declared_unit_for_item_and_model_prices(unit, item_price, m
     snap = r.json()["snapshots"][0]
     assert snap["price"] == item_price
     assert snap["models"][0]["price"] == model_price
+
+
+@pytest.mark.parametrize("route, captured_at, model_price, expected_models", [
+    ("/api/v4/item/get", 1796121506, 19.95, [{"modelid": 1, "price": 19.95}]),
+    ("overlay/normalized-items", 1796121506, 1_995_000, []),
+    ("overlay/normalized-items", None, 1_995_000, []),
+])
+def test_ingest_preserves_legacy_extension_prices_without_declared_unit(
+    route, captured_at, model_price, expected_models,
+):
+    r = client.post("/ingest/payload", json={
+        "route": route,
+        "captured_at": captured_at,
+        "payload": {"items": [{
+            "itemid": 123, "price": 49.90,
+            "models": [{"modelid": 1, "price": model_price}],
+        }]},
+    })
+    assert r.status_code == 200
+    snap = r.json()["snapshots"][0]
+    assert snap["price"] == 49.90
+    assert snap["models"] == expected_models
+    assert snap["historical_sold"] is None
 
 
 def test_ingest_empty_payload():
