@@ -256,7 +256,7 @@ async function postBackend(body) {
     await fetch(`${c.backendUrl}/ingest/payload`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
+      body: JSON.stringify({ ...body, price_unit: 'brl' })
     });
   } catch (e) {
     backendDownUntil = Date.now() + 60000;

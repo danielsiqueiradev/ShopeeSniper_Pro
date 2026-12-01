@@ -114,6 +114,7 @@ def test_ingest_normalizes_prices():
 def test_ingest_preserves_prices_in_reais_with_no_models(route, price, sold_fields, expected_lifetime):
     r = client.post("/ingest/payload", json={
         "route": route,
+        "price_unit": "brl",
         "payload": {"items": [{"itemid": 123, "price": price, "models": None, **sold_fields}]},
     })
     assert r.status_code == 200
@@ -121,6 +122,25 @@ def test_ingest_preserves_prices_in_reais_with_no_models(route, price, sold_fiel
     assert snap["models"] is None
     assert snap["price"] == price
     assert snap["historical_sold"] == expected_lifetime
+
+
+@pytest.mark.parametrize("unit, item_price, model_price", [
+    ("shopee_x100000", 1.0, 0.49),
+    ("brl", 100_000, 49_000),
+])
+def test_ingest_uses_declared_unit_for_item_and_model_prices(unit, item_price, model_price):
+    r = client.post("/ingest/payload", json={
+        "route": "/api/v4/item/get",
+        "price_unit": unit,
+        "payload": {"data": {"item": {
+            "itemid": 123, "price": 100_000,
+            "models": [{"modelid": 1, "price": 49_000}],
+        }}},
+    })
+    assert r.status_code == 200
+    snap = r.json()["snapshots"][0]
+    assert snap["price"] == item_price
+    assert snap["models"][0]["price"] == model_price
 
 
 def test_ingest_empty_payload():

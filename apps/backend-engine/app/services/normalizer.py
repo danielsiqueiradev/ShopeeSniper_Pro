@@ -18,18 +18,16 @@ PRICE_KEYS = {
 PRICE_DIVISOR = 100_000
 
 
-def normalize_price(value: Any) -> float:
-    """Para payloads sem unidade explícita, trata inteiros acima de 100000 como brutos."""
+def normalize_price(value: Any, *, prices_in_reais: bool = False) -> float:
+    """Converte unidades da Shopee em reais, sem inferir a unidade pelo valor."""
     if value is None:
         return 0.0
     v = float(value)
-    if v > PRICE_DIVISOR and v.is_integer():
-        return round(v / PRICE_DIVISOR, 2)
-    return v
+    return v if prices_in_reais else round(v / PRICE_DIVISOR, 2)
 
 
 def deep_normalize_prices(obj: Any) -> Any:
-    """Percorre dict/list e normaliza possíveis preços brutos."""
+    """Percorre dict/list e converte os preços brutos em reais."""
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():

@@ -144,8 +144,23 @@
   // normaliza campos ×100000 vindos de payload não-interceptado (SSR/JSON)
   var SSP_PRICE_KEYS = {
     price: 1, price_min: 1, price_max: 1,
+    price_min_before_discount: 1, price_max_before_discount: 1,
     price_before_discount: 1, raw_price: 1
   };
+  function normalizeEmbeddedPrices(node) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach(normalizeEmbeddedPrices);
+      return;
+    }
+    Object.keys(node).forEach(function (k) {
+      if (SSP_PRICE_KEYS[k] && typeof node[k] === 'number') {
+        node[k] /= 100000;
+      } else {
+        normalizeEmbeddedPrices(node[k]);
+      }
+    });
+  }
   // PDP (item/get, pdp/get_pc) traz `sold` = acumulado total da página,
   // o mesmo "X vendidos" do topo — não é mês. Listagens (search/recommend)
   // trazem `sold` = vendas de 30d. Reconhece PDP pelos campos ricos que só
@@ -167,11 +182,6 @@
   }
 
   function normItem(it) {
-    for (var k in SSP_PRICE_KEYS) {
-      if (typeof it[k] === 'number' && it[k] > 100000) {
-        it[k] = it[k] / 100000;
-      }
-    }
     fixSoldSemantics(it);
     if (it.ctime && !it.created_date) {
       var d = new Date(it.ctime * 1000);
@@ -747,6 +757,7 @@
         extractItems(data).forEach(function (it) {
           var id = it.itemid || it.item_id;
           if (!id) return;
+          normalizeEmbeddedPrices(it);
           normItem(it);
           if (!items.has(String(id))) items.set(String(id), it);
           queueItem(items.get(String(id)));

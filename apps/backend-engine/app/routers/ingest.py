@@ -46,7 +46,7 @@ async def ingest_payload(body: InterceptedPayload) -> IngestResult:
     """Recebe um evento interceptado, normaliza e persiste snapshots."""
     raw_items = extract_items(body.payload)
     sold_is_lifetime = body.route.split("?", 1)[0].endswith(PDP_ROUTES)
-    prices_in_reais = body.route == "overlay/normalized-items"
+    prices_in_reais = body.price_unit == "brl"
     items = [
         sanitize_item(i, sold_is_lifetime=sold_is_lifetime, prices_in_reais=prices_in_reais)
         for i in raw_items

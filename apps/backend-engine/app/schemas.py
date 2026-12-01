@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -14,6 +14,10 @@ class InterceptedPayload(BaseModel):
     route: str                                # ex: /api/v4/search/search_items
     payload: dict[str, Any] = Field(default_factory=dict)
     captured_at: float | None = None          # epoch seconds
+    price_unit: Literal["brl", "shopee_x100000"] = Field(
+        default="shopee_x100000",
+        description='Unidade dos preços de itens e variações; a extensão envia "brl".',
+    )
 
 
 class IngestResult(BaseModel):
