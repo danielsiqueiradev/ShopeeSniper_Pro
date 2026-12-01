@@ -103,6 +103,15 @@ de `/api/v4/...` — nunca modifica requests. Configs opcionais em
 
 ## 4) Dashboard web
 
+No painel **Trackados**, use **🔎 Vendas 30d** para buscar os itens
+selecionados ou, sem seleção, os que ainda não têm vendas 30d no snapshot
+de hoje. Com a extensão atualizada e recarregada, o Chrome abre até 20
+buscas distintas em uma única aba de fundo, em intervalos de cerca de
+30 segundos. Só entram no indicador os valores gravados no Supabase:
+uma busca pode não mostrar o item ou não fornecer o dado. O texto
+“X vendidos” do card não é tratado como vendas de 30 dias. A varredura
+das páginas de produto continua disponível para os outros campos.
+
 ```bash
 cd apps/web-dashboard
 npm install

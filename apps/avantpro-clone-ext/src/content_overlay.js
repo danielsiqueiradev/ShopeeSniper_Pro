@@ -973,7 +973,6 @@
       }
       // grava fallback de volta no map — a top bar agrega daqui
       if (!it.price && !it.price_min) it.price = fb.price;
-      if (it.sold == null && it.sold_30_days == null && fb.sold != null) it.sold = fb.sold;
       // estrela do card alimenta o filtro 💎 e o badge nos stubs
       if (!it.item_rating && fb.star) {
         it.item_rating = { rating_star: fb.star };
@@ -1040,18 +1039,18 @@
   }
 
   function badgeHTML(it, fb) {
-    fb = fb || { price: 0, sold: 0 };
-    var s30 = monthlySales(it) ?? fb.sold ?? 0;
+    fb = fb || { price: 0 };
+    var s30 = monthlySales(it);
     var hist = it.historical_sold || 0;
     var price = it.price || it.price_min || fb.price || 0;
     var age = it.age_days;
     // janela real do sold_30_days: anúncio de 5 dias vendeu os 30d dele
     // em 5 dias, não 30 — dividir por 30 subestimava a velocidade
     var win = age != null ? Math.min(30, Math.max(age, 1)) : 30;
-    var vel30 = (s30 / win).toFixed(1);
+    var vel30 = s30 == null ? '—' : (s30 / win).toFixed(1);
     var velLbl = win < 30 ? '/d (' + win + 'd)' : '/d (30d)';
     var velLife = age ? (hist / Math.max(age, 1)).toFixed(1) : '—';
-    var rev30 = s30 * price;
+    var rev30 = s30 == null ? null : s30 * price;
     var gross = grossAfterShopee(price);
     var cmv = cmvTeto(price);
     // rating do produto (estrelas + nº de avaliações)
