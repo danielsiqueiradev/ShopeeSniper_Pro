@@ -1,12 +1,23 @@
 """Testes de integração da API FastAPI (TestClient, sem rede externa)."""
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import load_settings, settings
 from app.main import create_app
-from app.routers.official_store import settings
+from app.routers import official_store
 
 client = TestClient(create_app())
+BACKEND_HEADERS = {"X-API-Key": "offline-test-key"}
+
+
+@pytest.fixture(autouse=True)
+def offline_settings(monkeypatch):
+    monkeypatch.setattr(settings, "backend_api_key", BACKEND_HEADERS["X-API-Key"])
+    monkeypatch.setattr(settings, "supabase_url", "")
+    monkeypatch.setattr(settings, "shopee_partner_id", 0)
 
 
 def test_health():
@@ -79,7 +90,7 @@ def test_pain_miner_endpoint():
 
 def test_ingest_normalizes_prices():
     """Payload no formato search_items → itens com preço ÷100000."""
-    r = client.post("/ingest/payload", json={
+    r = client.post("/ingest/payload", headers=BACKEND_HEADERS, json={
         "route": "/api/v4/search/search_items",
         "payload": {"items": [
             {"item_basic": {
@@ -112,7 +123,7 @@ def test_ingest_normalizes_prices():
     ],
 )
 def test_ingest_preserves_prices_in_reais_with_no_models(route, price, sold_fields, expected_lifetime):
-    r = client.post("/ingest/payload", json={
+    r = client.post("/ingest/payload", headers=BACKEND_HEADERS, json={
         "route": route,
         "price_unit": "brl",
         "payload": {"items": [{"itemid": 123, "price": price, "models": None, **sold_fields}]},
@@ -129,7 +140,7 @@ def test_ingest_preserves_prices_in_reais_with_no_models(route, price, sold_fiel
     ("brl", 100_000, 49_000),
 ])
 def test_ingest_uses_declared_unit_for_item_and_model_prices(unit, item_price, model_price):
-    r = client.post("/ingest/payload", json={
+    r = client.post("/ingest/payload", headers=BACKEND_HEADERS, json={
         "route": "/api/v4/item/get",
         "price_unit": unit,
         "captured_at": 1796121506,
@@ -152,7 +163,7 @@ def test_ingest_uses_declared_unit_for_item_and_model_prices(unit, item_price, m
 def test_ingest_preserves_legacy_extension_prices_without_declared_unit(
     route, captured_at, model_price, expected_models,
 ):
-    r = client.post("/ingest/payload", json={
+    r = client.post("/ingest/payload", headers=BACKEND_HEADERS, json={
         "route": route,
         "captured_at": captured_at,
         "payload": {"items": [{
@@ -168,7 +179,7 @@ def test_ingest_preserves_legacy_extension_prices_without_declared_unit(
 
 
 def test_ingest_empty_payload():
-    r = client.post("/ingest/payload", json={
+    r = client.post("/ingest/payload", headers=BACKEND_HEADERS, json={
         "route": "/api/v4/search/search_items", "payload": {}})
     assert r.status_code == 200
     assert r.json()["items_normalized"] == 0
@@ -188,7 +199,7 @@ def test_ingest_empty_payload():
     ],
 )
 def test_ingest_keeps_monthly_and_lifetime_sales_separate(route, fields, monthly, lifetime):
-    r = client.post("/ingest/payload", json={
+    r = client.post("/ingest/payload", headers=BACKEND_HEADERS, json={
         "route": route,
         "payload": {"data": {"item": {"itemid": 123, **fields}}},
     })
@@ -199,7 +210,7 @@ def test_ingest_keeps_monthly_and_lifetime_sales_separate(route, fields, monthly
 
 
 def test_official_orders_503_without_credentials():
-    r = client.get("/official/orders?time_from=1&time_to=2")
+    r = client.get("/official/orders?time_from=1&time_to=2", headers=BACKEND_HEADERS)
     assert r.status_code == 503
 
 
@@ -209,8 +220,48 @@ def test_official_partner_credentials_alone_allow_authorization_but_not_shop_cal
     monkeypatch.setattr(settings, "shopee_access_token", "")
     monkeypatch.setattr(settings, "shopee_shop_id", 0)
 
-    assert client.get("/official/orders?time_from=1&time_to=2").status_code == 503
-    assert client.get("/official/orders/SN001/escrow").status_code == 503
-    assert client.get("/official/auth-url", params={
+    assert client.get("/official/orders?time_from=1&time_to=2", headers=BACKEND_HEADERS).status_code == 503
+    assert client.get("/official/orders/SN001/escrow", headers=BACKEND_HEADERS).status_code == 503
+    assert client.get("/official/auth-url", headers=BACKEND_HEADERS, params={
         "redirect_url": "https://example.test",
     }).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "method, path, body",
+    [
+        ("POST", "/ingest/payload", {"route": "test", "payload": {}}),
+        ("GET", "/ingest/health", None),
+        ("GET", "/official/auth-url?redirect_url=https://example.test", None),
+        ("POST", "/official/token", {"code": "offline-code", "shop_id": 123}),
+        ("GET", "/official/orders?time_from=1&time_to=2", None),
+        ("GET", "/official/orders/SN001/escrow", None),
+    ],
+)
+@pytest.mark.parametrize(
+    "configured, headers, status",
+    [
+        (True, {}, 401),
+        (True, {"X-API-Key": "wrong-key"}, 401),
+        (True, BACKEND_HEADERS, 200),
+        (False, {}, 503),
+        (False, BACKEND_HEADERS, 503),
+    ],
+)
+def test_backend_api_key(monkeypatch, method, path, body, configured, headers, status):
+    if not configured:
+        monkeypatch.setattr(settings, "backend_api_key", "")
+
+    monkeypatch.setattr(official_store, "_client", lambda **_: SimpleNamespace(
+        auth_url=lambda *_: "https://example.test/auth",
+        exchange_token=lambda *_: {},
+        get_order_list=lambda *_, **__: {},
+        get_escrow_detail=lambda *_: {},
+    ))
+    response = client.request(method, path, headers=headers, json=body)
+    assert response.status_code == status
+
+
+def test_backend_api_key_is_loaded_from_environment(monkeypatch):
+    monkeypatch.setenv("BACKEND_API_KEY", BACKEND_HEADERS["X-API-Key"])
+    assert load_settings().backend_api_key == BACKEND_HEADERS["X-API-Key"]
