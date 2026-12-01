@@ -1636,12 +1636,15 @@
     }
     sweepStarting = true;
     sweepError = '';
+    $('#sweep-prog').textContent = 'iniciando varredura…';
     var res = await sweepMessage({ type: search ? 'SSP_SWEEP_SEARCH' : 'SSP_SWEEP', urls: urls });
     sweepStarting = false;
     if (!res && search) sweepError = 'atualize e recarregue a extensão para varrer vendas 30d';
     else if (!res) sweepWinCycle(urls);
+    else if (res.busy) sweepError = 'já há uma varredura em andamento; aguarde terminar e tente de novo';
     else if (!res.ok || !res.queued) sweepError = 'não foi possível iniciar a fila na extensão';
     else if (!Array.isArray(res.urls)) sweepError = 'recarregue a extensão para acompanhar a fila';
+    if (sweepError) $('#sweep-prog').textContent = sweepError;
     refreshSweepStatus();
   }
   function sweepWinCycle(urls) {

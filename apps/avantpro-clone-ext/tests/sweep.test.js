@@ -38,7 +38,7 @@ function fakeBrowser() {
       });
     }
     runInNewContext(background, {
-      URL, Date: { now: () => now }, console,
+      URL, Date: class extends Date { static now() { return now; } }, console,
       chrome: {
         storage: { local, session },
         runtime: {
@@ -170,6 +170,42 @@ test('monthly sweep visits only keyword search pages, one per alarm, with a limi
   assert.equal(browser.tabs.size, 1);
 });
 
+test('a start request cannot report another active sweep as success', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const search = 'https://shopee.com.br/search?keyword=taba';
+  await browser.message({ type: 'SSP_SWEEP', urls: [first] });
+  const blockedSearch = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [search] });
+  assert.equal(blockedSearch.ok, false);
+  assert.equal(blockedSearch.busy, true);
+  assert.deepEqual(browser.visits, [first]);
+  assert.deepEqual(Array.from((await browser.status()).urls), [first]);
+
+  await browser.tick();
+  const started = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [search] });
+  assert.equal(started.ok, true);
+  assert.deepEqual(browser.visits, [first, search]);
+  const blockedPdp = await browser.message({ type: 'SSP_SWEEP', urls: [second] });
+  assert.equal(blockedPdp.busy, true);
+  assert.deepEqual(Array.from((await browser.status()).urls), [search]);
+});
+
+test('monthly sweep rotates past the cap without requiring any sales to be saved', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const urls = Array.from({ length: 21 }, (_, i) => 'https://shopee.com.br/search?keyword=item' + i);
+  const firstRun = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls });
+  assert.deepEqual(Array.from(firstRun.urls), urls.slice(0, 20));
+  for (let i = 0; i < 20; i++) await browser.tick();
+  browser.worker(true);
+  const secondRun = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls });
+  assert.deepEqual(Array.from(secondRun.urls), urls.slice(20));
+  assert.deepEqual(browser.visits, urls);
+  await browser.tick();
+  const thirdRun = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls });
+  assert.deepEqual(Array.from(thirdRun.urls), urls.slice(0, 20));
+});
+
 test('dashboard groups tracked keywords and reports measured monthly coverage from snapshots', async () => {
   const state = {
     trk: [
@@ -180,13 +216,15 @@ test('dashboard groups tracked keywords and reports measured monthly coverage fr
   };
   const progress = {};
   const sent = [];
+  let busy = false;
   const search = 'https://shopee.com.br/search?keyword=squishy%20taba';
   const ctx = {
     state, setInterval: () => {},
     $: () => progress, renderTracked: () => {},
     chrome: { runtime: { sendMessage: (_id, msg, cb) => {
       sent.push(msg);
-      cb({ ok: true, queued: 1, urls: [search] });
+      cb(busy ? { ok: false, busy: true, queued: 1, urls: [first] }
+        : { ok: true, queued: 1, urls: [search] });
     } } },
     sbIn: async (query) => {
       assert.match(query, /select=item_id,sold_30_days/);
@@ -204,4 +242,7 @@ test('dashboard groups tracked keywords and reports measured monthly coverage fr
   await ctx.sweepStart(ctx.sweepSearchUrls(), true);
   const start = sent.find((msg) => msg.type === 'SSP_SWEEP_SEARCH');
   assert.deepEqual(Array.from(start.urls), [search]);
+  busy = true;
+  await ctx.sweepStart(ctx.sweepSearchUrls(), true);
+  assert.match(progress.textContent, /já há uma varredura em andamento/);
 });

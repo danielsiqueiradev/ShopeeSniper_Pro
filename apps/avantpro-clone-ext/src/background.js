@@ -132,6 +132,7 @@ function sendToTab(tabId, message) {
 // SW dirige UMA aba inativa pelas URLs — roda com o navegador todo em
 // segundo plano, sem depender de página visível aberta
 const SWEEP_KEY = 'ssp_sweep';
+const SWEEP_SEARCH_HISTORY_KEY = 'ssp_sweep_search_history';
 const SWEEP_TAB_HASH = '#ssp-sweep';
 let sweepWork = Promise.resolve();
 
@@ -205,18 +206,33 @@ function isSweepSearchUrl(value) {
   return url.pathname === '/search' && Boolean(url.searchParams.get('keyword')?.trim());
 }
 
-async function sweepStart(requested, isAllowed = isSweepUrl, limit = 100) {
+async function nextSweepSearchBatch(urls) {
+  const day = new Date(Date.now()).toISOString().slice(0, 10);
+  const data = await chrome.storage.local.get(SWEEP_SEARCH_HISTORY_KEY);
+  const history = data[SWEEP_SEARCH_HISTORY_KEY];
+  const attempted = new Set(history?.day === day ? history.urls : []);
+  const pending = urls.filter((url) => !attempted.has(url));
+  if (!pending.length) urls.forEach((url) => attempted.delete(url));
+  const batch = (pending.length ? pending : urls).slice(0, 20);
+  batch.forEach((url) => attempted.add(url));
+  return { batch, history: { day, urls: [...attempted] } };
+}
+
+async function sweepStart(requested, search = false) {
   const current = await sweepUrls();
   if (current.length) {
     await ensureSweepAlarm();
-    return current;
+    return { urls: current, busy: true };
   }
-  const urls = [...new Set(requested.filter(isAllowed))].slice(0, limit);
-  if (!urls.length) return urls;
+  const urls = [...new Set(requested.filter(search ? isSweepSearchUrl : isSweepUrl))];
+  if (!urls.length) return { urls };
+  const { batch, history } = search ? await nextSweepSearchBatch(urls) : { batch: urls.slice(0, 100) };
   await ensureSweepAlarm();
-  await chrome.storage.local.set({ [SWEEP_KEY]: urls });
+  const values = { [SWEEP_KEY]: batch };
+  if (history) values[SWEEP_SEARCH_HISTORY_KEY] = history;
+  await chrome.storage.local.set(values);
   await sweepStep().catch(logSweepError);
-  return urls;
+  return { urls: batch };
 }
 
 function logSweepError(e) {
@@ -234,14 +250,14 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'SSP_SWEEP' && Array.isArray(msg.urls)) {
     work = () => sweepStart(msg.urls);
   } else if (msg.type === 'SSP_SWEEP_SEARCH' && Array.isArray(msg.urls)) {
-    work = () => sweepStart(msg.urls, isSweepSearchUrl, 20);
+    work = () => sweepStart(msg.urls, true);
   } else if (msg.type === 'SSP_SWEEP_STATUS') {
-    work = sweepUrls;
+    work = async () => ({ urls: await sweepUrls() });
   } else {
     return;
   }
   withSweep(work)
-    .then((urls) => sendResponse({ ok: true, queued: urls.length, urls }))
+    .then(({ urls, busy }) => sendResponse({ ok: !busy, busy: Boolean(busy), queued: urls.length, urls }))
     .catch((e) => { logSweepError(e); sendResponse({ ok: false }); });
   return true;
 });
