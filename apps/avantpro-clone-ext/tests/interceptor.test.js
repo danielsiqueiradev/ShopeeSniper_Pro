@@ -57,6 +57,19 @@ test('a reused XHR emits each API response once and ignores non-API or invalid J
   assert.deepEqual(browser.messages.map((m) => m.payload.itemid), [1, 2, 4]);
 });
 
+test('a shop search response can be captured passively from search_items', () => {
+  const browser = fixture();
+  const xhr = new browser.XMLHttpRequest();
+  xhr.open('GET', 'https://fixture.invalid/api/v4/search/search_items?match_id=7&page_type=shop');
+  xhr.responseText = '{"data":{"items":[{"item_basic":{"itemid":10,"shopid":7,"sold":38}}]}}';
+  xhr.send();
+
+  assert.equal(browser.messages.length, 1);
+  assert.equal(browser.messages[0].route, '/api/v4/search/search_items');
+  assert.equal(browser.messages[0].payload.data.items[0].item_basic.sold, 38);
+  assert.equal(browser.calls.length, 0);
+});
+
 test('fetch accepts strings, Request and URL and returns the original response', async () => {
   const browser = fixture();
   const inputs = [api, new Request(api), new URL(api), new URL(api), new URL(page)];

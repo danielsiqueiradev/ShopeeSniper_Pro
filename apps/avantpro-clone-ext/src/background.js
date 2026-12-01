@@ -203,7 +203,7 @@ function isSweepUrl(value) {
 function isSweepSearchUrl(value) {
   if (!isSweepUrl(value)) return false;
   const url = new URL(value);
-  return url.pathname === '/search' && Boolean(url.searchParams.get('keyword')?.trim());
+  return /^\/shop\/[1-9]\d*\/search$/.test(url.pathname) && Boolean(url.searchParams.get('keyword')?.trim());
 }
 
 async function nextSweepSearchBatch(urls) {
