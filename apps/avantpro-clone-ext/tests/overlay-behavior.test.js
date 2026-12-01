@@ -6,7 +6,8 @@ const { runInNewContext } = require('node:vm');
 
 const source = readFileSync(path.join(__dirname, '../src/content_overlay.js'), 'utf8');
 const overlay = source.replace(/\}\)\(\);\s*$/, `
-  globalThis.state = { autoTrackOpportunities, decorateVisibleCards, exportCSV, items, maybeRenderDrawer, ratings };
+  globalThis.state = { autoTrackOpportunities, decorateVisibleCards, exportCSV, isOppCandidate,
+    items, maybeRenderDrawer, ratings, refreshTopBar };
 })();`);
 const product = (id) => 'https://fixture.invalid/product/1/' + id;
 
@@ -15,6 +16,7 @@ function fixture(paused = false) {
   const messages = [], fields = new Map();
   const links = [{ href: product(2) }];
   const location = { href: product(2) };
+  const bar = { querySelector: () => ({}) };
   const ctx = {
     console: { log() {}, warn() {} },
     Blob,
@@ -25,7 +27,7 @@ function fixture(paused = false) {
     document: {
       documentElement: {},
       body: { innerText: '', appendChild: (node) => { drawer = node; } },
-      getElementById: (id) => id === 'ssp-drawer' ? drawer : null,
+      getElementById: (id) => id === 'ssp-drawer' ? drawer : id === 'ssp-topbar' ? bar : null,
       querySelectorAll: (selector) => selector.startsWith('a[') ? links : [],
       createElement: (tag) => tag === 'a' ? { click() {} } : {
         dataset: {},
@@ -44,7 +46,7 @@ function fixture(paused = false) {
   runInNewContext(overlay, ctx);
   messages.length = 0;
   return {
-    ...ctx.state, location, messages, reply, fields, links,
+    ...ctx.state, location, messages, reply, fields, links, bar,
     receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
     drawer: () => drawer, csv: () => csv.text()
   };
@@ -149,4 +151,24 @@ test('CSV leaves price-only DOM sales blank but keeps an explicit zero', async (
     return [columns[0], columns[4]];
   }));
   assert.deepEqual(sales, { 1: '', 2: '0', 3: '7', 4: '0' });
+});
+
+test('search volume and opportunity eligibility use the fallback loaded on a PDP', () => {
+  const browser = fixture();
+  const item = { itemid: 2, shopid: 1, price: 20, item_rating: { rating_star: 4.3 } };
+  browser.items.set('2', item);
+  assert.equal(browser.isOppCandidate(item), false);
+  browser.maybeRenderDrawer();
+  browser.reply({ type: 'SSP_ITEM_STATS_RESULT', itemid: 2, stats: { sold_30_days: 45 } });
+
+  browser.location.href = 'https://fixture.invalid/search';
+  browser.links.push(...[3, 4, 5].map((id) => ({ href: product(id) })));
+  browser.refreshTopBar();
+  assert.match(browser.bar.innerHTML, /<b>45<\/b><i>Vol\. 30d<\/i>/);
+  assert.equal(browser.isOppCandidate(item), true);
+
+  browser.receive({ data: { item: { itemid: 2, sold: 0 } } });
+  browser.refreshTopBar();
+  assert.match(browser.bar.innerHTML, /<b>0<\/b><i>Vol\. 30d<\/i>/);
+  assert.equal(browser.isOppCandidate(item), false);
 });

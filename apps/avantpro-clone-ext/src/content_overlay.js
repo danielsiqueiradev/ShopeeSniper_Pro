@@ -493,7 +493,7 @@
     var shopsSeen = {};
     var pMin = null, pMax = null;
     arr.forEach(function (it) {
-      var s30 = it.sold || it.sold_30_days || 0;
+      var s30 = monthlySales(it) ?? 0;
       var price = it.price || it.price_min || 0;
       vol30 += s30;
       rev30 += s30 * price;
@@ -812,12 +812,12 @@
   function passesFilters(it) {
     var ok = true;
     if (filters.rising) {
-      var s30 = it.sold || 0;
+      var s30 = monthlySales(it) ?? 0;
       ok = ok && (it.age_days != null && it.age_days < 90 && s30 / 30 > 3);
     }
     if (filters.weak) {
       var rating = (it.item_rating && it.item_rating.rating_star) || 5;
-      var sold = it.sold || 0;
+      var sold = monthlySales(it) ?? 0;
       ok = ok && (sold > 100 && (rating < 4.7 ||
                   (it.stock != null && it.stock < 10) || isIntl(it)));
     }
@@ -859,7 +859,7 @@
   // o mesmo critério do filtro 💎 — reaproveitado pelo auto-track
   // do 🔎 Varrer e pelo passesFilters
   function isOppCandidate(it) {
-    var s = it.sold || it.sold_30_days || 0;
+    var s = monthlySales(it) ?? 0;
     var pr = it.price || it.price_min || 0;
     if (!(s >= OPP.minSold && s <= OPP.maxSold &&
           pr >= OPP.minPrice && pr <= OPP.maxPrice)) return false;
@@ -886,7 +886,7 @@
     if (it.stock != null && it.stock < 10) w.meds++;
     // anúncio novo vendendo = demanda quente não consolidada (brecha
     // de timing — o líder ainda não travou o ranking do nicho)
-    var age = it.age_days, sold = it.sold || it.sold_30_days || 0;
+    var age = it.age_days, sold = monthlySales(it) ?? 0;
     if (age != null && age <= 60 && sold >= 300) w.fortes++;
     return w;
   }
@@ -898,7 +898,7 @@
     if (rat != null && rat < OPP.rating) chips.push('⭐ ' + rat.toFixed(1));
     if (isIntl(it)) chips.push('🌎 intl');
     if (it.stock != null && it.stock < 10) chips.push('📦 ' + it.stock + ' un.');
-    var sold = it.sold || it.sold_30_days || 0;
+    var sold = monthlySales(it) ?? 0;
     if (sold >= OPP.minSold && chips.length) chips.unshift('⚔️ entra');
     return chips;
   }
@@ -1024,7 +1024,7 @@
 
   function badgeHTML(it, fb) {
     fb = fb || { price: 0, sold: 0 };
-    var s30 = it.sold || it.sold_30_days || fb.sold || 0;
+    var s30 = monthlySales(it) ?? fb.sold ?? 0;
     var hist = it.historical_sold || 0;
     var price = it.price || it.price_min || fb.price || 0;
     var age = it.age_days;
