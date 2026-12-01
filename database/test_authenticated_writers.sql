@@ -1,65 +1,139 @@
--- Rodar em PostgreSQL 15+ descartável após a 015, com os grants anon
--- preexistentes (no Postgres puro, conceder os grants do Supabase antes).
+-- PostgreSQL 15+ descartável com 015, auth.uid(), auth.users e roles Supabase.
 \set ON_ERROR_STOP on
 BEGIN;
+
+INSERT INTO auth.users (id, email)
+SELECT md5(name)::uuid, name || '@example.com'
+FROM unnest(ARRAY['liz','hunter','trader','forge','extension','unmapped']) name;
+
+INSERT INTO ssp_private.writers (writer_name, user_id)
+SELECT split_part(email, '@', 1), id FROM auth.users
+WHERE email IN ('liz@example.com', 'hunter@example.com', 'trader@example.com',
+                'forge@example.com', 'extension@example.com');
+
+INSERT INTO public.monitored_products (item_id)
+SELECT id FROM generate_series(990000001, 990000018) id;
+INSERT INTO public.tracked_items (item_id, name)
+SELECT id, 'original' FROM generate_series(990000001, 990000008) id;
+INSERT INTO public.item_costs (item_id, unit_cost)
+SELECT id, 1 FROM generate_series(990000001, 990000008) id;
+
+SET LOCAL SESSION AUTHORIZATION authenticator;
 
 DO $$
 DECLARE
     writer TEXT;
-    sample_id BIGINT := 990000001;
+    actor TEXT;
+    sample_id BIGINT := 990000000;
+    can_track BOOLEAN;
+    can_cost BOOLEAN;
+    can_report BOOLEAN;
+    can_ingest BOOLEAN;
 BEGIN
-    IF NOT EXISTS (
-        SELECT FROM pg_proc p
-        CROSS JOIN LATERAL aclexplode(p.proacl) acl
-        WHERE p.oid = 'public.ingest_shopee_batch(jsonb)'::regprocedure
-          AND acl.grantee = 'authenticated'::regrole
-          AND acl.privilege_type = 'EXECUTE'
-    ) THEN
-        RAISE EXCEPTION 'Grant EXECUTE explícito para authenticated ausente';
-    END IF;
-
-    FOREACH writer IN ARRAY ARRAY['anon', 'authenticated'] LOOP
-        EXECUTE format('SET LOCAL ROLE %I', writer);
-
-        IF (public.ingest_shopee_batch(jsonb_build_object('items',
-            jsonb_build_array(jsonb_build_object('itemid', sample_id, 'price', 1000000))
-        )) ->> 'snapshots_upserted')::INTEGER IS DISTINCT FROM 1 THEN
-            RAISE EXCEPTION '% não gravou snapshot via RPC', writer;
+    FOREACH writer IN ARRAY ARRAY['anon','liz','hunter','trader','forge','extension','unmapped','no-uid'] LOOP
+        sample_id := sample_id + 1;
+        IF writer = 'anon' THEN
+            SET LOCAL ROLE anon;
+        ELSE
+            SET LOCAL ROLE authenticated;
         END IF;
+        PERFORM set_config('request.jwt.claims', jsonb_build_object(
+            'role', current_user,
+            'sub', CASE WHEN writer NOT IN ('anon', 'no-uid') THEN md5(writer)::uuid END,
+            'user_metadata', jsonb_build_object('writer', 'forge')
+        )::text, true);
 
-        INSERT INTO public.tracked_items (item_id, name) VALUES (sample_id, 'Teste');
-        INSERT INTO public.tracked_items (item_id, name) VALUES (sample_id, 'Atualizado')
-            ON CONFLICT (item_id) DO UPDATE SET name = EXCLUDED.name;
-        DELETE FROM public.tracked_items WHERE item_id = sample_id AND name = 'Atualizado';
-        IF NOT FOUND THEN
-            RAISE EXCEPTION '% não atualizou/removeu item trackado', writer;
-        END IF;
+        can_track := writer IN ('anon', 'hunter', 'extension');
+        can_cost := writer IN ('anon', 'trader');
+        can_report := writer IN ('anon', 'liz', 'hunter', 'trader', 'forge');
+        can_ingest := writer IN ('anon', 'forge', 'extension');
 
-        INSERT INTO public.item_costs (item_id, unit_cost) VALUES (sample_id, 10);
-        INSERT INTO public.item_costs (item_id, unit_cost) VALUES (sample_id, 20)
-            ON CONFLICT (item_id) DO UPDATE SET unit_cost = EXCLUDED.unit_cost;
-        DELETE FROM public.item_costs WHERE item_id = sample_id AND unit_cost = 20;
-        IF NOT FOUND THEN
-            RAISE EXCEPTION '% não atualizou/removeu custo', writer;
-        END IF;
-
-        INSERT INTO public.bot_reports (bot, conteudo) VALUES ('forge', writer);
-        IF NOT EXISTS (SELECT FROM public.bot_reports WHERE bot = 'forge' AND conteudo = writer) THEN
-            RAISE EXCEPTION '% não publicou/leu relatório', writer;
+        BEGIN
+            INSERT INTO public.tracked_items (item_id, name) VALUES (sample_id + 10, 'novo');
+            IF NOT can_track THEN RAISE EXCEPTION '% pôde inserir item trackado', writer; END IF;
+        EXCEPTION WHEN insufficient_privilege THEN IF can_track THEN RAISE; END IF;
+        END;
+        BEGIN
+            INSERT INTO public.tracked_items (item_id, name) VALUES (sample_id, 'alterado')
+                ON CONFLICT (item_id) DO UPDATE SET name = EXCLUDED.name;
+            IF NOT can_track THEN RAISE EXCEPTION '% pôde atualizar item trackado via upsert', writer; END IF;
+        EXCEPTION WHEN insufficient_privilege THEN IF can_track THEN RAISE; END IF;
+        END;
+        UPDATE public.tracked_items SET name = 'patch' WHERE item_id = sample_id;
+        IF FOUND <> can_track THEN RAISE EXCEPTION 'Update direto no tracker incorreto para %', writer; END IF;
+        DELETE FROM public.tracked_items WHERE item_id = sample_id;
+        IF FOUND <> (writer IN ('anon', 'extension')) THEN
+            RAISE EXCEPTION 'Delete no tracker incorreto para %', writer;
         END IF;
 
         BEGIN
-            UPDATE public.bot_reports SET conteudo = 'indevido' WHERE conteudo = writer;
-            IF FOUND THEN
-                RAISE EXCEPTION '% conseguiu editar relatório', writer;
+            INSERT INTO public.item_costs (item_id, unit_cost) VALUES (sample_id + 10, 10);
+            IF NOT can_cost THEN RAISE EXCEPTION '% pôde inserir custo', writer; END IF;
+        EXCEPTION WHEN insufficient_privilege THEN IF can_cost THEN RAISE; END IF;
+        END;
+        BEGIN
+            INSERT INTO public.item_costs (item_id, unit_cost) VALUES (sample_id, 20)
+                ON CONFLICT (item_id) DO UPDATE SET unit_cost = EXCLUDED.unit_cost;
+            IF NOT can_cost THEN RAISE EXCEPTION '% pôde atualizar custo via upsert', writer; END IF;
+        EXCEPTION WHEN insufficient_privilege THEN IF can_cost THEN RAISE; END IF;
+        END;
+        UPDATE public.item_costs SET unit_cost = 30 WHERE item_id = sample_id;
+        IF FOUND <> can_cost THEN RAISE EXCEPTION 'Update direto de custo incorreto para %', writer; END IF;
+        DELETE FROM public.item_costs WHERE item_id = sample_id;
+        IF FOUND <> (writer = 'anon') THEN RAISE EXCEPTION 'Delete de custo incorreto para %', writer; END IF;
+
+        BEGIN
+            INSERT INTO public.bot_reports (bot, conteudo) VALUES (writer, 'report de ' || writer);
+            IF NOT can_report THEN RAISE EXCEPTION '% pôde inserir relatório', writer; END IF;
+            IF NOT EXISTS (SELECT FROM public.bot_reports WHERE bot = writer) THEN
+                RAISE EXCEPTION '% não leu relatório', writer;
             END IF;
+        EXCEPTION WHEN insufficient_privilege THEN IF can_report THEN RAISE; END IF;
+        END;
+        UPDATE public.bot_reports SET conteudo = 'alterado' WHERE bot = writer;
+        IF FOUND THEN RAISE EXCEPTION '% alterou relatório existente', writer; END IF;
+        DELETE FROM public.bot_reports WHERE bot = writer;
+        IF FOUND THEN RAISE EXCEPTION '% apagou relatório existente', writer; END IF;
+
+        BEGIN
+            INSERT INTO public.bot_reports (bot, tipo, conteudo) VALUES (writer, 'task', 'tarefa');
+            IF writer NOT IN ('anon', 'liz') THEN RAISE EXCEPTION '% publicou tarefa', writer; END IF;
+        EXCEPTION WHEN insufficient_privilege THEN IF writer IN ('anon', 'liz') THEN RAISE; END IF;
+        END;
+        actor := CASE WHEN writer = 'liz' THEN 'forge' ELSE 'liz' END;
+        BEGIN
+            INSERT INTO public.bot_reports (bot, conteudo) VALUES (actor, 'outro autor');
+            IF writer <> 'anon' THEN RAISE EXCEPTION '% publicou como %', writer, actor; END IF;
+        EXCEPTION WHEN insufficient_privilege THEN IF writer = 'anon' THEN RAISE; END IF;
+        END;
+
+        BEGIN
+            IF (public.ingest_shopee_batch(jsonb_build_object('items',
+                jsonb_build_array(jsonb_build_object('itemid', sample_id, 'price', 1000000))
+            )) ->> 'snapshots_upserted')::INTEGER IS DISTINCT FROM 1 THEN
+                RAISE EXCEPTION '% não gravou snapshot via RPC', writer;
+            END IF;
+            IF NOT can_ingest THEN RAISE EXCEPTION '% pôde chamar o RPC', writer; END IF;
+        EXCEPTION WHEN insufficient_privilege THEN IF can_ingest THEN RAISE; END IF;
+        END;
+        BEGIN
+            PERFORM ssp_private.ingest_shopee_batch('{}');
+            RAISE EXCEPTION '% acessou o RPC privado', writer;
+        EXCEPTION WHEN insufficient_privilege THEN NULL;
+        END;
+        BEGIN
+            UPDATE ssp_private.writers SET user_id = md5('unmapped')::uuid WHERE writer_name = 'liz';
+            RAISE EXCEPTION '% pôde alterar o vínculo privado', writer;
         EXCEPTION WHEN insufficient_privilege THEN NULL;
         END;
 
         RESET ROLE;
-        sample_id := sample_id + 1;
+        RAISE NOTICE 'Writer access verified: %', writer;
     END LOOP;
 END $$;
 
+SET LOCAL ROLE service_role;
+SELECT public.ingest_shopee_batch('{"items":[]}');
+
 ROLLBACK;
-\echo 'Authenticated writer smoke test passed (anon and authenticated: RPC, tracker, costs, append-only reports)'
+\echo 'Authenticated writer smoke test passed (5 mapped identities, unmapped/no UID, anon and service role)'

@@ -5,6 +5,7 @@
 
 -- função nova + possíveis funções antigas
 DROP FUNCTION IF EXISTS ingest_shopee_batch(jsonb) CASCADE;
+DROP SCHEMA IF EXISTS ssp_private CASCADE;
 DROP FUNCTION IF EXISTS upsert_daily_snapshot(bigint, int, bigint) CASCADE;
 DROP FUNCTION IF EXISTS upsert_daily_snapshot(bigint, int, bigint, date) CASCADE;
 DROP FUNCTION IF EXISTS update_product_velocity() CASCADE;
