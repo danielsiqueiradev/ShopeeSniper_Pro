@@ -11,7 +11,7 @@ Bots não conversam direto — publicam na tabela, a LIZ lê e responde.
 
 | campo | uso |
 |---|---|
-| `bot` | quem escreve: `liz hunter trader forge` (time de 4) |
+| `bot` | quem escreve: `liz hunter trader forge herald` (HERALD: marketing) |
 | `tipo` | `report` (entrega) · `alert` (bloqueio/anomalia) · `task` (ordem da LIZ) · `done` (confirmação) |
 | `para` | destinatário quando `tipo='task'` |
 | `dia` | dia do ciclo |

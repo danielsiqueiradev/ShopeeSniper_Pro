@@ -4,19 +4,19 @@ BEGIN;
 
 INSERT INTO auth.users (id, email)
 SELECT md5(name)::uuid, name || '@example.com'
-FROM unnest(ARRAY['liz','hunter','trader','forge','extension','unmapped']) name;
+FROM unnest(ARRAY['liz','hunter','trader','forge','herald','extension','unmapped']) name;
 
 INSERT INTO ssp_private.writers (writer_name, user_id)
 SELECT split_part(email, '@', 1), id FROM auth.users
 WHERE email IN ('liz@example.com', 'hunter@example.com', 'trader@example.com',
-                'forge@example.com', 'extension@example.com');
+                'forge@example.com', 'herald@example.com', 'extension@example.com');
 
 INSERT INTO public.monitored_products (item_id)
-SELECT id FROM generate_series(990000001, 990000018) id;
+SELECT id FROM generate_series(990000001, 990000019) id;
 INSERT INTO public.tracked_items (item_id, name)
-SELECT id, 'original' FROM generate_series(990000001, 990000008) id;
+SELECT id, 'original' FROM generate_series(990000001, 990000009) id;
 INSERT INTO public.item_costs (item_id, unit_cost)
-SELECT id, 1 FROM generate_series(990000001, 990000008) id;
+SELECT id, 1 FROM generate_series(990000001, 990000009) id;
 
 SET LOCAL SESSION AUTHORIZATION authenticator;
 
@@ -30,7 +30,7 @@ DECLARE
     can_report BOOLEAN;
     can_ingest BOOLEAN;
 BEGIN
-    FOREACH writer IN ARRAY ARRAY['anon','liz','hunter','trader','forge','extension','unmapped','no-uid'] LOOP
+    FOREACH writer IN ARRAY ARRAY['anon','liz','hunter','trader','forge','herald','extension','unmapped','no-uid'] LOOP
         sample_id := sample_id + 1;
         IF writer = 'anon' THEN
             SET LOCAL ROLE anon;
@@ -45,7 +45,7 @@ BEGIN
 
         can_track := writer IN ('anon', 'hunter', 'extension');
         can_cost := writer IN ('anon', 'trader');
-        can_report := writer IN ('anon', 'liz', 'hunter', 'trader', 'forge');
+        can_report := writer IN ('anon', 'liz', 'hunter', 'trader', 'forge', 'herald');
         can_ingest := writer IN ('anon', 'forge', 'extension');
 
         BEGIN
@@ -136,4 +136,4 @@ SET LOCAL ROLE service_role;
 SELECT public.ingest_shopee_batch('{"items":[]}');
 
 ROLLBACK;
-\echo 'Authenticated writer smoke test passed (5 mapped identities, unmapped/no UID, anon and service role)'
+\echo 'Authenticated writer smoke test passed (6 mapped identities, unmapped/no UID, anon and service role)'

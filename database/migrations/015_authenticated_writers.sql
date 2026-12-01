@@ -6,7 +6,7 @@ REVOKE ALL ON SCHEMA ssp_private FROM PUBLIC;
 GRANT USAGE ON SCHEMA ssp_private TO authenticated;
 
 CREATE TABLE IF NOT EXISTS ssp_private.writers (
-    writer_name TEXT PRIMARY KEY CHECK (writer_name IN ('liz', 'hunter', 'trader', 'forge', 'extension')),
+    writer_name TEXT PRIMARY KEY CHECK (writer_name IN ('liz', 'hunter', 'trader', 'forge', 'herald', 'extension')),
     user_id UUID NOT NULL UNIQUE REFERENCES auth.users(id) ON DELETE CASCADE
 );
 REVOKE ALL ON ssp_private.writers FROM PUBLIC, anon, authenticated, service_role;
@@ -51,7 +51,7 @@ CREATE POLICY update_authenticated ON public.item_costs
 DROP POLICY IF EXISTS insert_authenticated ON public.bot_reports;
 CREATE POLICY insert_authenticated ON public.bot_reports
     FOR INSERT TO authenticated WITH CHECK (
-        (SELECT ssp_private.writer_name()) IN ('liz', 'hunter', 'trader', 'forge')
+        (SELECT ssp_private.writer_name()) IN ('liz', 'hunter', 'trader', 'forge', 'herald')
         AND bot = (SELECT ssp_private.writer_name())
         AND (tipo <> 'task' OR bot = 'liz')
     );

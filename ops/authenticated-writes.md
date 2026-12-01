@@ -8,7 +8,7 @@ Este PR não cria contas, não aplica a migration e não muda os clientes.
 ## Contas e login dos bots
 
 Depois do merge e da aplicação da 015 pelo Daniel, crie no Supabase Auth
-(Authentication → Users) as cinco contas Email/Password confirmadas abaixo.
+(Authentication → Users) as seis contas Email/Password confirmadas abaixo.
 Substitua `<dominio-controlado>` pelo domínio que o Daniel administra; use
 um endereço e uma senha diferentes para cada conta.
 
@@ -18,6 +18,7 @@ um endereço e uma senha diferentes para cada conta.
 | HUNTER | `hunter@<dominio-controlado>` | `POST /rest/v1/bot_reports` com `bot: "hunter"`; insert/upsert e update em `/rest/v1/tracked_items`. |
 | TRADER | `trader@<dominio-controlado>` | `POST /rest/v1/bot_reports` com `bot: "trader"`; insert/upsert e update em `/rest/v1/item_costs`. |
 | FORGE | `forge@<dominio-controlado>` | `POST /rest/v1/bot_reports` com `bot: "forge"`; `POST /rest/v1/rpc/ingest_shopee_batch` para ingestão direta. |
+| HERALD (marketing) | `herald@<dominio-controlado>` | `POST /rest/v1/bot_reports` com `bot: "herald"`; não publica tarefas nem escreve no tracker, nos custos ou na ingestão. |
 | Extensão | `extension@<dominio-controlado>` | `POST /rest/v1/rpc/ingest_shopee_batch`; upsert, update e delete em `/rest/v1/tracked_items`. |
 
 No SQL Editor, o Daniel pode vincular o UID de cada conta sem service key.
@@ -31,7 +32,7 @@ DECLARE
     uid uuid;
     domain text := '<dominio-controlado>';
 BEGIN
-    FOREACH writer IN ARRAY ARRAY['liz', 'hunter', 'trader', 'forge', 'extension'] LOOP
+    FOREACH writer IN ARRAY ARRAY['liz', 'hunter', 'trader', 'forge', 'herald', 'extension'] LOOP
         SELECT id INTO STRICT uid FROM auth.users WHERE email = writer || '@' || domain;
         INSERT INTO ssp_private.writers (writer_name, user_id)
         VALUES (writer, uid)
@@ -95,7 +96,7 @@ da extensão. Não faça novo uso de service key.
    em `sb()` inclusive para editar custos, cadastrar e remover itens.
    Migre quem ainda precisa escrever por ele para uma sessão Auth antes
    do corte.
-2. Confira os cinco vínculos em `ssp_private.writers` e valide que uma
+2. Confira os seis vínculos em `ssp_private.writers` e valide que uma
    conta autenticada sem vínculo não consegue escrever nessas tabelas
    nem chamar o RPC.
 3. Só depois da migração de todos os clientes, em outro PR, remova as
