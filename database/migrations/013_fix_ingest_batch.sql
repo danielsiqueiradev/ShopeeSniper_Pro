@@ -90,10 +90,10 @@ BEGIN
                 _ssp_num(item, 'rating_count')::INT
             )
             ON CONFLICT (item_id, snapshot_date) DO UPDATE SET
-                price           = COALESCE(EXCLUDED.price, product_daily_snapshots.price),
+                price           = COALESCE(NULLIF(EXCLUDED.price, 0), product_daily_snapshots.price, EXCLUDED.price),
                 stock           = COALESCE(EXCLUDED.stock, product_daily_snapshots.stock),
                 sold_30_days    = COALESCE(EXCLUDED.sold_30_days, product_daily_snapshots.sold_30_days),
-                historical_sold = COALESCE(EXCLUDED.historical_sold, product_daily_snapshots.historical_sold),
+                historical_sold = COALESCE(NULLIF(EXCLUDED.historical_sold, 0), product_daily_snapshots.historical_sold, EXCLUDED.historical_sold),
                 rating_star     = COALESCE(EXCLUDED.rating_star, product_daily_snapshots.rating_star),
                 rating_count    = COALESCE(EXCLUDED.rating_count, product_daily_snapshots.rating_count);
 
@@ -115,7 +115,7 @@ BEGIN
                     )
                     ON CONFLICT (model_id) DO UPDATE SET
                         sku_name   = COALESCE(EXCLUDED.sku_name, product_sku_models.sku_name),
-                        price      = COALESCE(EXCLUDED.price, product_sku_models.price),
+                        price      = COALESCE(NULLIF(EXCLUDED.price, 0), product_sku_models.price, EXCLUDED.price),
                         stock      = COALESCE(EXCLUDED.stock, product_sku_models.stock),
                         updated_at = now();
                     n_item_models := n_item_models + 1;
