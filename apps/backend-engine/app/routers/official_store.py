@@ -11,12 +11,18 @@ from ..services.shopee_official_v2 import ShopeeOfficialClient
 router = APIRouter(prefix="/official", tags=["official-store"])
 
 
-def _client() -> ShopeeOfficialClient:
+def _client(*, needs_shop: bool = False) -> ShopeeOfficialClient:
     if not settings.official_configured:
         raise HTTPException(
             503,
             "Shopee Open Platform não configurada — defina SHOPEE_PARTNER_ID "
             "e SHOPEE_PARTNER_KEY no .env",
+        )
+    if needs_shop and not (settings.shopee_access_token and settings.shopee_shop_id):
+        raise HTTPException(
+            503,
+            "Loja Shopee não configurada — defina SHOPEE_ACCESS_TOKEN "
+            "e SHOPEE_SHOP_ID no .env",
         )
     return ShopeeOfficialClient(
         partner_id=settings.shopee_partner_id,
@@ -40,10 +46,10 @@ def token(body: TokenExchangeRequest) -> dict:
 
 @router.get("/orders")
 def orders(time_from: int, time_to: int, cursor: str = "") -> dict:
-    return _client().get_order_list(time_from, time_to, cursor=cursor)
+    return _client(needs_shop=True).get_order_list(time_from, time_to, cursor=cursor)
 
 
 @router.get("/orders/{order_sn}/escrow")
 def escrow(order_sn: str) -> dict:
     """Auditoria de taxas reais descontadas no pedido."""
-    return _client().get_escrow_detail(order_sn)
+    return _client(needs_shop=True).get_escrow_detail(order_sn)

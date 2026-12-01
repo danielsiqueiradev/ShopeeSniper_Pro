@@ -123,7 +123,7 @@ def extract_ratings(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return [r for r in ratings if isinstance(r, dict)] if ratings else []
 
 
-def sanitize_item(raw: dict[str, Any]) -> dict[str, Any]:
+def sanitize_item(raw: dict[str, Any], *, sold_is_lifetime: bool = False) -> dict[str, Any]:
     """Item normalizado pronto pra ingest/analytics."""
     item = deep_normalize_prices(raw)
     item.update(ctime_to_fields(item.get("ctime")))
@@ -132,6 +132,12 @@ def sanitize_item(raw: dict[str, Any]) -> dict[str, Any]:
         item["itemid"] = item["item_id"]
     if "shop_id" in item and "shopid" not in item:
         item["shopid"] = item["shop_id"]
-    sold = item.get("historical_sold") or item.get("sold") or 0
-    item["historical_sold"] = int(sold) if sold else 0
+    historical_sold = item.get("historical_sold")
+    sold_30_days = item.get("sold_30_days")
+    if sold_is_lifetime and historical_sold is None:
+        historical_sold = item.get("sold")
+    if not sold_is_lifetime and sold_30_days is None:
+        sold_30_days = item.get("sold")
+    item["historical_sold"] = historical_sold
+    item["sold_30_days"] = sold_30_days
     return item

@@ -8,6 +8,7 @@
 # (nome / sku / extra / url / departamento).
 
 import argparse, csv, re, sys, time, urllib.request, urllib.error
+from html import unescape
 
 BASE = 'https://b2b.issam.com.br'
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -59,13 +60,14 @@ def parse_page(html):
         em = RE_EAN_URL.search(u)
         emb = RE_EMB.search(seg)
         rows.append({
-            'nome': nome.strip(),
+            'nome': unescape(nome).strip(),
             'sku': code,
             'ean': ean or (em.group(1) if em else ''),
             'preco': preco if float(preco or 0) > 0 else '',
             'url': u,
-            'departamento': depto.strip(),
-            'embalagem': (f'{emb.group(1).strip()} / cx {emb.group(2).strip()}'
+            'departamento': unescape(depto).strip(),
+            'embalagem': (f'{unescape(emb.group(1)).strip()} / '
+                          f'cx {unescape(emb.group(2)).strip()}'
                           if emb else ''),
         })
     return rows

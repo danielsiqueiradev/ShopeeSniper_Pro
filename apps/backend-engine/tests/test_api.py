@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.routers.official_store import settings
 
 client = TestClient(create_app())
 
@@ -23,6 +24,22 @@ def test_unit_economics_endpoint():
     assert body["net_profit"] == pytest.approx(14.0)
     assert body["cmv_teto"] == pytest.approx(19.0)
     assert body["commission"] == pytest.approx(7.0)
+
+
+@pytest.mark.parametrize("margin", [-1, 100])
+def test_unit_economics_rejects_invalid_target_margin(margin):
+    r = client.post("/analytics/unit-economics", json={
+        "sale_price": 50, "target_margin_pct": margin,
+    })
+    assert r.status_code == 422
+
+
+def test_unit_economics_reports_unreachable_roas_as_null():
+    r = client.post("/analytics/unit-economics", json={
+        "sale_price": 50, "supplier_cost": 50,
+    })
+    assert r.status_code == 200
+    assert r.json()["breakeven_roas"] is None
 
 
 def test_opportunity_score_endpoint():
@@ -92,6 +109,41 @@ def test_ingest_empty_payload():
     assert r.json()["items_normalized"] == 0
 
 
+@pytest.mark.parametrize(
+    "route, fields, monthly, lifetime",
+    [
+        ("/api/v4/search/search_items", {"sold": 30}, 30, None),
+        ("/api/v4/search/search_items", {"sold": 30, "sold_30_days": 0}, 0, None),
+        ("/api/v4/search/search_items", {"sold": 30, "historical_sold": 0}, 30, 0),
+        ("/api/v4/item/get", {"sold": 900}, None, 900),
+        ("/api/v4/pdp/get_pc?itemid=123",
+         {"sold": 900, "sold_30_days": 30}, 30, 900),
+    ],
+)
+def test_ingest_keeps_monthly_and_lifetime_sales_separate(route, fields, monthly, lifetime):
+    r = client.post("/ingest/payload", json={
+        "route": route,
+        "payload": {"data": {"item": {"itemid": 123, **fields}}},
+    })
+    assert r.status_code == 200
+    snap = r.json()["snapshots"][0]
+    assert snap["sold_30_days"] == monthly
+    assert snap["historical_sold"] == lifetime
+
+
 def test_official_orders_503_without_credentials():
     r = client.get("/official/orders?time_from=1&time_to=2")
     assert r.status_code == 503
+
+
+def test_official_partner_credentials_alone_allow_authorization_but_not_shop_calls(monkeypatch):
+    monkeypatch.setattr(settings, "shopee_partner_id", 123)
+    monkeypatch.setattr(settings, "shopee_partner_key", "offline-placeholder")
+    monkeypatch.setattr(settings, "shopee_access_token", "")
+    monkeypatch.setattr(settings, "shopee_shop_id", 0)
+
+    assert client.get("/official/orders?time_from=1&time_to=2").status_code == 503
+    assert client.get("/official/orders/SN001/escrow").status_code == 503
+    assert client.get("/official/auth-url", params={
+        "redirect_url": "https://example.test",
+    }).status_code == 200
