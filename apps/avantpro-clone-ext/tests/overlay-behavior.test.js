@@ -11,21 +11,28 @@ const overlay = source.replace(/\}\)\(\);\s*$/, `
 })();`);
 const product = (id) => 'https://fixture.invalid/product/1/' + id;
 
-function fixture(paused = false) {
-  let receive, reply, drawer, csv, flush;
+function fixture(paused = false, sweep = false) {
+  let receive, reply, drawer, csv, flush, load;
   const messages = [], fields = new Map();
+  const scrolls = [], posted = [], intervals = new Map(), timeouts = new Map();
   const links = [{ href: product(2) }];
-  const location = { href: product(2) };
+  const location = { href: product(2), hash: sweep ? '#ssp-sweep-123' : '' };
   const bar = { querySelector: () => ({}) };
+  const win = {
+    location,
+    addEventListener(type, fn) { if (type === 'load') load = fn; else if (type === 'message') receive = fn; },
+    scrollTo: (args) => scrolls.push(args),
+    postMessage: (msg) => posted.push(msg)
+  };
   const ctx = {
     console: { log() {}, warn() {} },
     Blob,
     URL: { createObjectURL: (blob) => { csv = blob; return 'blob:fixture'; }, revokeObjectURL() {} },
     location,
-    window: { addEventListener: (_type, fn) => { receive = fn; } },
+    window: win,
     localStorage: { getItem: (key) => key === 'ssp_tracker_on' && paused ? '0' : null, setItem() {} },
     document: {
-      documentElement: {},
+      documentElement: { scrollHeight: 1200 },
       body: { innerText: '', appendChild: (node) => { drawer = node; } },
       getElementById: (id) => id === 'ssp-drawer' ? drawer : id === 'ssp-topbar' ? bar : null,
       querySelectorAll: (selector) => selector.startsWith('a[') ? links : [],
@@ -41,13 +48,17 @@ function fixture(paused = false) {
       sendMessage: (msg) => messages.push(msg)
     } },
     MutationObserver: class { observe() {} },
-    setInterval(fn, delay) { if (delay === 5000) flush = fn; }, setTimeout() {}
+    setInterval(fn, delay) { intervals.set(delay, fn); if (delay === 5000) flush = fn; return delay; },
+    clearInterval(delay) { intervals.delete(delay); },
+    setTimeout(fn, delay) { timeouts.set(delay, fn); }
   };
   runInNewContext(overlay, ctx);
   messages.length = 0;
   return {
-    ...ctx.state, location, messages, reply, fields, links, bar, flush,
-    receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
+    ...ctx.state, location, messages, reply, fields, links, bar, flush, posted, scrolls, intervals, timeouts, load,
+    receive: (payload, error) => receive({
+      source: win, data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test?query=ignored', payload, error }
+    }),
     drawer: () => drawer, csv: () => csv.text()
   };
 }
@@ -61,6 +72,29 @@ test('repeated rating payloads keep one entry per review key', () => {
   browser.receive({ data: { ratings: [a] } });
   browser.receive({ data: { ratings: [a, null, b, b] } });
   assert.deepEqual(Array.from(browser.ratings.get('2')), [a, b]);
+});
+
+test('a marked search scrolls only after load and reports API data and DOM matches before completing', () => {
+  const browser = fixture(false, true);
+  assert.equal(browser.posted[0].source, 'SSP_SWEEP_READY');
+  assert.equal(browser.intervals.has(900), false);
+  browser.receive(null, 90309999);
+  assert.equal(browser.messages[0].route, '/api/test');
+  assert.equal(browser.messages[0].error, 90309999);
+  browser.receive({ data: { items: [{ item_basic: { itemid: 10, sold_30_days: 0 } }] } });
+  assert.equal(browser.messages[1].items[0].sold_30_days, 0);
+
+  browser.load();
+  assert.equal(browser.messages.find((msg) => msg.items?.[0]?.id === '2')?.type, 'SSP_SWEEP_OBSERVED');
+  for (let i = 0; i < 10; i++) browser.intervals.get(900)();
+  assert.equal(browser.intervals.has(900), false);
+  assert.deepEqual(browser.scrolls.map(({ top }) => top), Array.from({ length: 10 }, (_, i) => 120 * (i + 1)));
+  assert.equal(browser.messages.some((msg) => msg.done), false);
+  browser.links.push({ href: product(3) });
+  browser.timeouts.get(1500)();
+  assert.equal(browser.messages.at(-3).items[0].id, '3');
+  assert.equal(browser.messages.at(-2).type, 'SSP_INGEST_ITEMS');
+  assert.equal(browser.messages.at(-1).done, true);
 });
 
 test('drawer disappears during navigation without a payload and ignores other items’ stats', () => {

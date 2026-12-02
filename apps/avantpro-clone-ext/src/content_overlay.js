@@ -274,11 +274,28 @@
   // ======================================================================
   // Captura
   // ======================================================================
+  var sweepSearch = /^#ssp-sweep-\d+$/.test(window.location?.hash);
+  var sweepCardsSeen = new Set();
   window.addEventListener('message', function (ev) {
     var d = ev.data;
-    if (!d || d.source !== 'SHOPEE_SNIPER_INTERCEPT' || typeof d.route !== 'string' ||
-        !d.payload || typeof d.payload !== 'object') return;
-    try { handlePayload(d.route, d.payload); } catch (e) {
+    if (!d || d.source !== 'SHOPEE_SNIPER_INTERCEPT' || typeof d.route !== 'string') return;
+    var payload = d.payload && typeof d.payload === 'object' ? d.payload : null;
+    try {
+      if (sweepSearch && ev.source === window) {
+        var route = d.route.match(/\/api\/[^?#]*/);
+        safeSend({
+          type: 'SSP_SWEEP_OBSERVED', route: route && route[0], error: d.error,
+          items: payload ? extractItems(payload).map(function (it) {
+            return {
+              id: it.itemid || it.item_id,
+              sold_30_days: it.sold_30_days, sold: it.sold, historical_sold: it.historical_sold,
+              item_status: Boolean(it.item_status || it.models || it.description || it.attributes)
+            };
+          }) : []
+        });
+      }
+      if (payload) handlePayload(d.route, payload);
+    } catch (e) {
       console.warn('[ShopeeSniper] erro no payload', e);
     }
   });
@@ -460,7 +477,7 @@
     it.__fp = fp;
     ingestQueue.set(String(id), it);
   }
-  setInterval(function () {
+  function flushIngestItems() {
     if (!ingestQueue.size) return;
     var list = Array.from(ingestQueue.values());
     ingestQueue.clear();
@@ -468,7 +485,43 @@
       sentFp[String(it.itemid || it.item_id)] = it.__fp;
     });
     safeSend({ type: 'SSP_INGEST_ITEMS', items: list });
-  }, 5000);
+  }
+  setInterval(flushIngestItems, 5000);
+
+  function scrollPage(onStep, onDone) {
+    var steps = 10, i = 0;
+    var timer = setInterval(function () {
+      i++;
+      var h = document.documentElement.scrollHeight;
+      window.scrollTo({ top: h * i / steps, behavior: 'smooth' });
+      if (onStep) onStep();
+      if (i >= steps) {
+        clearInterval(timer);
+        setTimeout(onDone, 1500);
+      }
+    }, 900);
+  }
+
+  function reportSweepCards() {
+    var found = [];
+    document.querySelectorAll('a[href*="-i."], a[href*="/product/"]').forEach(function (link) {
+      var ids = parseIds(link.href);
+      if (ids && !sweepCardsSeen.has(ids.itemid)) {
+        sweepCardsSeen.add(ids.itemid);
+        found.push({ id: ids.itemid });
+      }
+    });
+    if (found.length) safeSend({ type: 'SSP_SWEEP_OBSERVED', items: found });
+  }
+
+  function startSweepScroll() {
+    reportSweepCards();
+    scrollPage(reportSweepCards, function () {
+      reportSweepCards();
+      flushIngestItems();
+      safeSend({ type: 'SSP_SWEEP_OBSERVED', done: true });
+    });
+  }
 
   // ======================================================================
   // A) Top Niche Bar (páginas de busca)
@@ -567,23 +620,12 @@
     // extra = indetectável (fetch manual era flagrado: requests da
     // Shopee são assinados, um fetch nosso não carrega a assinatura)
     bar.querySelector('#ssp-enrich').onclick = function () {
-      var steps = 10, i = 0;
-      var timer = setInterval(function () {
-        i++;
-        var h = document.documentElement.scrollHeight;
-        window.scrollTo({ top: h * i / steps, behavior: 'smooth' });
-        if (i >= steps) {
-          clearInterval(timer);
-          // a página terminou de carregar os dados lazy — hora de
-          // julgar os cards e trackar as oportunidades 💎
-          setTimeout(function () {
-            var nFound = autoTrackOpportunities();
-            var tb = bar.querySelector('#ssp-enrich');
-            if (tb && nFound) tb.textContent = '🔎 +' + nFound + ' 📌';
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }, 1500);
-        }
-      }, 900);
+      scrollPage(null, function () {
+        var nFound = autoTrackOpportunities();
+        var tb = bar.querySelector('#ssp-enrich');
+        if (tb && nFound) tb.textContent = '🔎 +' + nFound + ' 📌';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
     };
     // painel 📌: lista os trackados com link direto pra PDP — o fluxo
     // diário é abrir cada link (a página carrega get_pc sozinha) pra
@@ -1662,6 +1704,7 @@
     if (paintTimer) return;
     paintTimer = setTimeout(function () {
       paintTimer = null;
+      if (sweepSearch) reportSweepCards();
       refreshTopBar();
       decorateVisibleCards();
       maybeRenderDrawer();
@@ -1680,4 +1723,9 @@
   // baixa os itens 📌 do Supabase (sync entre PCs) → SSP_TRACK_RESULT
   safeSend({ type: 'SSP_TRACK_LIST' });
   schedulePaint();
+  if (sweepSearch) {
+    window.postMessage({ source: 'SSP_SWEEP_READY' }, '*');
+    if (document.readyState === 'complete') startSweepScroll();
+    else window.addEventListener('load', startSweepScroll, { once: true });
+  }
 })();

@@ -108,25 +108,47 @@
     return false;
   }
 
-  function emit(route, payload) {
+  var sweepBacklog = /^#ssp-sweep-\d+$/.test(window.location?.hash) ? [] : null;
+  if (sweepBacklog) {
+    window.addEventListener('message', function (ev) {
+      if (ev.source !== window || ev.data?.source !== 'SSP_SWEEP_READY' || !sweepBacklog) return;
+      var queued = sweepBacklog;
+      sweepBacklog = null;
+      queued.forEach(function (event) { window.postMessage(event, '*'); });
+    });
+  }
+  var searchSweep = sweepBacklog !== null;
+
+  function emit(route, payload, error) {
     try {
-      window.__SSP_SEEN = true;
-      window.postMessage({
+      if (payload) window.__SSP_SEEN = true;
+      var event = {
         source: 'SHOPEE_SNIPER_INTERCEPT',
         route: route,
         payload: payload,
+        error: error,
         captured_at: Date.now() / 1000
-      }, '*');
+      };
+      if (sweepBacklog) {
+        if (sweepBacklog.length === 32) sweepBacklog.shift();
+        sweepBacklog.push(event);
+      } else {
+        window.postMessage(event, '*');
+      }
       console.log('[ShopeeSniper]', route);
     } catch (e) { /* nunca quebrar a página */ }
   }
 
   function handleJson(route, json) {
     try {
-      if (!looksInteresting(json, 0, { n: 0 })) return;
+      var error = searchSweep ? Number(json?.error) : 0;
+      if (!looksInteresting(json, 0, { n: 0 })) {
+        if (searchSweep) emit(route, null, error);
+        return;
+      }
       var clean = normalizePrices(JSON.parse(JSON.stringify(json)));
       enrichItems(clean);
-      emit(route, clean);
+      emit(route, clean, error);
     } catch (e) { /* payload não-JSON ou circular: ignora */ }
   }
 
@@ -222,6 +244,7 @@
   }
 
   function safeApiFetch(url, force) {
+    if (searchSweep) return Promise.resolve();
     if (!force && !proactiveEnabled()) return Promise.resolve();
     if (sspBackoff) return Promise.resolve();
     return fetch(url, {
