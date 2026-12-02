@@ -302,6 +302,14 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === SWEEP_KEY) withSweep(sweepStep).catch(logSweepError);
 });
 
+function isDiagnosticDashboard(value) {
+  try {
+    const url = new URL(value);
+    return url.origin === 'https://danielsiqueiradev.github.io' &&
+      /^\/ShopeeSniper_Pro\/apps\/dashboard\/(?:index\.html)?$/.test(url.pathname);
+  } catch (e) { return false; }
+}
+
 // mensagem externa: só o dashboard (GitHub Pages / localhost) chama
 chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
   if (!msg) return;
@@ -312,7 +320,9 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
     work = () => sweepStart(msg.urls, true, msg.targets);
   } else if (msg.type === 'SSP_SWEEP_STATUS') {
     work = async () => ({
-      urls: await sweepUrls(), report: (await chrome.storage.local.get(SWEEP_REPORT_KEY))[SWEEP_REPORT_KEY]
+      urls: await sweepUrls(),
+      report: isDiagnosticDashboard(sender.url)
+        ? (await chrome.storage.local.get(SWEEP_REPORT_KEY))[SWEEP_REPORT_KEY] : undefined
     });
   } else {
     return;

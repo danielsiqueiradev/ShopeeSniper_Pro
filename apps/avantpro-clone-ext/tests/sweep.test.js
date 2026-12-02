@@ -11,6 +11,7 @@ const dashboardSweep = dashboard.split('// ---------- varredura: ritual diário 
 const first = 'https://shopee.com.br/product/1/10';
 const second = 'https://shopee.com.br/product/1/20';
 const shopSearch = (keyword) => 'https://shopee.com.br/shop/1/search?keyword=' + keyword;
+const dashboardUrl = 'https://danielsiqueiradev.github.io/ShopeeSniper_Pro/apps/dashboard/index.html';
 
 function storage() {
   const data = {};
@@ -75,7 +76,7 @@ function fakeBrowser() {
       }
     });
   }
-  const message = (data) => new Promise((resolve) => onMessage(data, {}, resolve));
+  const message = (data, url = dashboardUrl) => new Promise((resolve) => onMessage(data, { url }, resolve));
   const status = () => message({ type: 'SSP_SWEEP_STATUS' });
   const observe = (data, sender) => {
     const tab = [...tabs.values()].find((t) => t.url.endsWith('#ssp-sweep'));
@@ -199,6 +200,22 @@ test('monthly diagnostics isolate each tab visit and do not change sweep timing'
   const finished = await browser.tick();
   assert.equal(finished.queued, 0);
   assert.deepEqual(finished.report.results[two], { seen: { 10: 0 }, routes: [], errors: [], listening: false });
+});
+
+test('only the deployed dashboard can read saved monthly diagnostics', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const search = shopSearch('taba');
+  await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [search], targets: { [search]: ['10'] } });
+  await browser.observe({ items: [{ id: '10', sold: 7 }] });
+  const report = (await browser.tick()).report;
+  assert.equal(report.results[search].seen[10], 3);
+  for (const url of ['http://localhost:8080/other.html',
+    'https://danielsiqueiradev.github.io/ShopeeSniper_Pro/other.html']) {
+    assert.equal((await browser.message({ type: 'SSP_SWEEP_STATUS' }, url)).report, undefined);
+  }
+  assert.deepEqual((await browser.message({ type: 'SSP_SWEEP_STATUS' },
+    dashboardUrl.replace(/index\.html$/, '') + '?tab=tracked')).report, report);
 });
 
 test('a start request cannot report another active sweep as success', async () => {
