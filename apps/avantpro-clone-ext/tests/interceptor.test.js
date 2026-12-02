@@ -8,8 +8,9 @@ const interceptor = readFileSync(path.join(__dirname, '../src/interceptor.js'), 
 const api = 'https://fixture.invalid/api/v4/item/get';
 const page = 'https://fixture.invalid/page';
 
-function fixture() {
+function fixture(hash) {
   const messages = [], responses = [], calls = [];
+  let receive;
   class XMLHttpRequest {
     listeners = new Set();
     open() {}
@@ -34,12 +35,13 @@ function fixture() {
     },
     localStorage: { removeItem() {} },
     setInterval() {},
-    addEventListener() {},
+    location: { hash, pathname: '/shop/7/search', search: '?keyword=fixture' }, URLSearchParams,
+    addEventListener(type, handler) { if (type === 'message') receive = handler; },
     postMessage: (msg) => messages.push(msg)
   };
   ctx.window = ctx;
-  runInNewContext(interceptor, ctx);
-  return { ...ctx, calls, messages, responses };
+  const win = runInNewContext(interceptor + '\nwindow;', ctx);
+  return { ...ctx, calls, messages, responses, ready: () => receive({ data: { source: 'SSP_SWEEP_READY' }, source: win }) };
 }
 
 test('a reused XHR emits each API response once and ignores non-API or invalid JSON', () => {
@@ -68,6 +70,26 @@ test('a shop search response can be captured passively from search_items', () =>
   assert.equal(browser.messages[0].route, '/api/v4/search/search_items');
   assert.equal(browser.messages[0].payload.data.items[0].item_basic.sold, 38);
   assert.equal(browser.calls.length, 0);
+});
+
+test('a sweep replays early API responses and reports errors without treating them as items', () => {
+  const browser = fixture('#ssp-sweep');
+  const xhr = new browser.XMLHttpRequest();
+  xhr.open('GET', '/api/v4/shop/search_items');
+  xhr.responseText = '{"error":90309999}';
+  xhr.send();
+  xhr.responseText = '{"data":{"items":[{"item_basic":{"itemid":10,"sold":0}}]}}';
+  xhr.send();
+  assert.equal(browser.messages.length, 2);
+  assert.equal(browser.messages[1].diagnosticOnly, undefined);
+  browser.ready();
+  assert.equal(browser.messages.length, 4);
+  assert.equal(browser.messages[2].error, 90309999);
+  assert.equal(browser.messages[2].payload, null);
+  assert.equal(browser.messages[3].diagnosticOnly, true);
+  assert.equal(browser.messages[3].payload.data.items[0].item_basic.sold, 0);
+  browser.ready();
+  assert.equal(browser.messages.length, 4);
 });
 
 test('fetch accepts strings, Request and URL and returns the original response', async () => {

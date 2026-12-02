@@ -171,6 +171,10 @@
       <button class="tab" id="f-sweep-sales" title="Busca passiva na loja dos itens selecionados ou sem vendas 30d hoje (até 20 buscas)">🔎 Vendas 30d</button>
       <span class="muted" id="sweep-prog"></span>
     </div>
+    <details id="sweep-report" hidden>
+      <summary>Diagnóstico da última varredura de vendas 30d</summary>
+      <textarea id="sweep-report-text" aria-label="Diagnóstico copiável da varredura" readonly rows="6" style="width:100%"></textarea>
+    </details>
     <table id="tbl-tracked"><thead></thead><tbody></tbody></table>
   </section>
 
@@ -1566,6 +1570,27 @@
   function sameSet(a, b) {
     return a.size === b.size && Array.from(a).every(function (value) { return b.has(value); });
   }
+  function sweepReportText(report) {
+    if (!report) return '';
+    var names = new Map(state.trk.map(function (t) { return [String(t.item_id), t.name]; }));
+    var lines = [];
+    Object.keys(report.results).forEach(function (url) {
+      var page = report.results[url];
+      var errors = page.errors.map(function (code) { return 'erro Shopee ' + code; });
+      var statuses = ['não apareceu', 'apareceu sem vendas 30d',
+                      'apareceu sem vendas 30d (só acumulado)', 'apareceu com vendas 30d'];
+      lines.push(url);
+      report.targets[url].forEach(function (id) {
+        var status = statuses[page.seen[id] || 0];
+        if (!page.seen[id] && (!page.listening || errors.length)) status = 'não confirmado';
+        lines.push(id + (names.get(id) ? ' — ' + names.get(id) : '') + ': ' + [status].concat(errors).join(' · '));
+      });
+      if (!page.listening) lines.push('Sem diagnóstico recebido da aba de busca.');
+      lines.push('APIs: ' + (page.routes.join(', ') || 'nenhuma resposta capturada'));
+      lines.push('');
+    });
+    return lines.join('\n').trim();
+  }
   async function refreshSweepStatus() {
     var request = ++sweepRefresh;
     var ids = state.trk.map(function (t) { return t.item_id; });
@@ -1597,6 +1622,10 @@
       saved ? sweepSaved.size + ' snapshots salvos hoje' : 'não foi possível verificar os snapshots',
       saved ? sweepMonthly.size + '/' + ids.length + ' com vendas 30d hoje' : ''
     ].filter(Boolean).join(' · ');
+    var report = sweepReportText(queue && queue.report);
+    $('#sweep-report').hidden = !report;
+    var field = $('#sweep-report-text');
+    if (field.value !== report) field.value = report;
     if (changed) renderTracked();
   }
   setInterval(function () {
@@ -1614,7 +1643,7 @@
       return ids.indexOf(String(t.item_id)) !== -1 && t.shop_id;
     }).map(link);
   }
-  function sweepSearchUrls() {
+  function sweepSearchUrls(targets) {
     var selected = new Set(selIds());
     var shops = new Map();
     state.trk.forEach(function (t) {
@@ -1625,18 +1654,22 @@
       var name = t.name || product.name || '';
       var keyword = name.normalize('NFKC').trim().toLowerCase().split(/\s+/).slice(0, 4).join(' ');
       if (!/^[1-9]\d*$/.test(shopId) || !keyword) return;
-      if (!shops.has(shopId)) shops.set(shopId, new Set());
-      shops.get(shopId).add(keyword);
+      if (!shops.has(shopId)) shops.set(shopId, new Map());
+      var keywords = shops.get(shopId);
+      if (!keywords.has(keyword)) keywords.set(keyword, []);
+      keywords.get(keyword).push(id);
     });
     var urls = [];
     shops.forEach(function (keywords, shopId) {
-      keywords.forEach(function (keyword) {
-        urls.push('https://shopee.com.br/shop/' + shopId + '/search?keyword=' + encodeURIComponent(keyword));
+      keywords.forEach(function (ids, keyword) {
+        var url = 'https://shopee.com.br/shop/' + shopId + '/search?keyword=' + encodeURIComponent(keyword);
+        urls.push(url);
+        if (targets) targets[url] = ids;
       });
     });
     return urls;
   }
-  async function sweepStart(urls, search) {
+  async function sweepStart(urls, search, targets) {
     if (sweepTimer || sweepStarting) { $('#sweep-prog').textContent = 'já varrendo…'; return; }
     if (!urls.length) {
       $('#sweep-prog').textContent = search ? 'nenhum item com nome e loja para buscar' : 'nada selecionado';
@@ -1645,7 +1678,8 @@
     sweepStarting = true;
     sweepError = '';
     $('#sweep-prog').textContent = 'iniciando varredura…';
-    var res = await sweepMessage({ type: search ? 'SSP_SWEEP_SEARCH' : 'SSP_SWEEP', urls: urls });
+    var res = await sweepMessage(search ? { type: 'SSP_SWEEP_SEARCH', urls: urls, targets: targets }
+      : { type: 'SSP_SWEEP', urls: urls });
     sweepStarting = false;
     if (!res && search) sweepError = 'atualize e recarregue a extensão para varrer vendas 30d';
     else if (!res) sweepWinCycle(urls);
@@ -1720,7 +1754,10 @@
     });
   $('#f-sweep').onclick = function () { sweepStart(sweepUrlsOf(true)); };
   $('#f-sweep-all').onclick = function () { sweepStart(sweepUrlsOf(false)); };
-  $('#f-sweep-sales').onclick = function () { sweepStart(sweepSearchUrls(), true); };
+  $('#f-sweep-sales').onclick = function () {
+    var targets = {};
+    sweepStart(sweepSearchUrls(targets), true, targets);
+  };
   $('#cat-file').onchange = function (ev) {
     catFile(ev.target.files && ev.target.files[0]);
   };

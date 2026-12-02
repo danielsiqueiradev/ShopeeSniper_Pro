@@ -13,7 +13,7 @@ const product = (id) => 'https://fixture.invalid/product/1/' + id;
 
 function fixture(paused = false, href = product(2)) {
   let receive, reply, drawer, csv, flush;
-  const messages = [], fields = new Map(), scrolls = [], intervals = new Map();
+  const messages = [], initial = [], posted = [], fields = new Map(), scrolls = [], intervals = new Map();
   const links = [{ href: product(2) }];
   const location = new URL(href);
   const bar = { querySelector: () => ({}) };
@@ -24,7 +24,7 @@ function fixture(paused = false, href = product(2)) {
     URLSearchParams,
     location,
     window: { location, addEventListener: (_type, fn) => { receive = fn; },
-      scrollTo: ({ top }) => scrolls.push(top) },
+      scrollTo: ({ top }) => scrolls.push(top), postMessage: (msg) => posted.push(msg) },
     localStorage: { getItem: (key) => key === 'ssp_tracker_on' && paused ? '0' : null, setItem() {} },
     document: {
       documentElement: { scrollHeight: 1000 },
@@ -52,15 +52,35 @@ function fixture(paused = false, href = product(2)) {
     setTimeout() {}
   };
   runInNewContext(overlay, ctx);
+  initial.push(...messages);
   messages.length = 0;
   return {
-    ...ctx.state, location, messages, reply, fields, links, bar, flush, scrolls, intervals,
+    ...ctx.state, location, messages, initial, posted, reply, fields, links, bar, flush, scrolls, intervals,
     receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
+    observe: (payload, error) => receive({ source: ctx.window,
+      data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test?ignored=1', payload, error } }),
     drawer: () => drawer, csv: () => csv.text()
   };
 }
 
 const shopSearch = 'https://fixture.invalid/shop/1/search?keyword=fixture';
+
+test('only a marked shop search reports DOM matches, API sales, and errors', () => {
+  const href = shopSearch + '#ssp-sweep';
+  const browser = fixture(false, href);
+  const initial = browser.initial.find((msg) => msg.type === 'SSP_SWEEP_OBSERVED');
+  assert.equal(initial.items[0].id, '2');
+  assert.equal(browser.posted[0].source, 'SSP_SWEEP_READY');
+  browser.observe(null, 90309999);
+  assert.equal(browser.messages[0].route, '/api/test');
+  assert.equal(browser.messages[0].error, 90309999);
+  browser.observe({ data: { items: [{ item_basic: { itemid: 10, sold_30_days: 0 } }] } });
+  assert.equal(browser.messages[1].items[0].sold_30_days, 0);
+  browser.location.href = shopSearch;
+  browser.observe(null, 90309999);
+  assert.equal(browser.messages.length, 3);
+  assert.equal(fixture(false, shopSearch).posted.length, 0);
+});
 
 test('a marked shop search scrolls without clicking the overlay and queues a lazy result by item ID', () => {
   const browser = fixture(false, shopSearch + '#ssp-sweep');

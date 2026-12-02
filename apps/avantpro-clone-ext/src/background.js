@@ -29,6 +29,13 @@ async function cfg() {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type) return;
 
+  if (msg.type === 'SSP_SWEEP_OBSERVED') {
+    withSweep(() => recordSweepObservation(msg, sender))
+      .then(() => sendResponse({ ok: true }))
+      .catch((e) => { logSweepError(e); sendResponse({ ok: false }); });
+    return true;
+  }
+
   if (msg.type === 'SSP_INGEST') {
     ingest(msg.route, msg.payload).catch(() => {});
     return; // fire & forget
@@ -133,6 +140,7 @@ function sendToTab(tabId, message) {
 // segundo plano, sem depender de página visível aberta
 const SWEEP_KEY = 'ssp_sweep';
 const SWEEP_SEARCH_HISTORY_KEY = 'ssp_sweep_search_history';
+const SWEEP_REPORT_KEY = 'ssp_sweep_report';
 const SWEEP_TAB_HASH = '#ssp-sweep';
 let sweepWork = Promise.resolve();
 
@@ -167,6 +175,7 @@ async function sweepStep() {
   if (urls.length && tab && !tab.discarded && active?.tabId === tab.id && active.url === urls[0]) {
     const elapsed = Date.now() - active.openedAt;
     if (elapsed < 8000 || (tab.status === 'loading' && elapsed < 90000)) return;
+    if (active.observations) await finishSweepSearch(active);
     urls.shift();
     if (urls.length) await chrome.storage.local.set({ [SWEEP_KEY]: urls });
   }
@@ -187,9 +196,46 @@ async function sweepStep() {
     if (tab.url === url.href) await chrome.tabs.reload(tabId);
     else await chrome.tabs.update(tabId, { url: url.href });
   }
-  await chrome.storage.session.set({
-    [SWEEP_KEY]: { url: urls[0], tabId, openedAt: Date.now() }
-  });
+  const activePage = { url: urls[0], tabId, openedAt: Date.now() };
+  if (isSweepSearchUrl(activePage.url)) {
+    const report = (await chrome.storage.local.get(SWEEP_REPORT_KEY))[SWEEP_REPORT_KEY];
+    const ids = report?.targets[activePage.url];
+    if (ids) activePage.observations = {
+      seen: Object.fromEntries(ids.map((id) => [id, 0])), routes: [], errors: [], listening: false
+    };
+  }
+  await chrome.storage.session.set({ [SWEEP_KEY]: activePage });
+}
+
+async function recordSweepObservation(msg, sender) {
+  const active = (await chrome.storage.session.get(SWEEP_KEY))[SWEEP_KEY];
+  if (!active?.observations || sender.tab?.id !== active.tabId || sender.frameId !== 0) return;
+  const expected = new URL(active.url);
+  expected.hash = SWEEP_TAB_HASH;
+  if (sender.url !== expected.href) return;
+  if (active.documentId && sender.documentId !== active.documentId) return;
+  active.documentId = sender.documentId;
+
+  const { seen, routes, errors } = active.observations;
+  for (const item of Array.isArray(msg.items) ? msg.items : []) {
+    const id = String(item?.id);
+    if (!Object.hasOwn(seen, id)) continue;
+    const sales = soldFields(item);
+    const level = sales.sold_30_days != null ? 3 : sales.historical_sold != null ? 2 : 1;
+    seen[id] = Math.max(seen[id], level);
+  }
+  if (typeof msg.route === 'string' && /^\/api\/[\w/.-]{1,150}$/.test(msg.route) &&
+      !routes.includes(msg.route)) routes.push(msg.route);
+  if (Number.isSafeInteger(msg.error) && msg.error > 0 && !errors.includes(msg.error)) errors.push(msg.error);
+  active.observations.listening = true;
+  await chrome.storage.session.set({ [SWEEP_KEY]: active });
+}
+
+async function finishSweepSearch(active) {
+  const report = (await chrome.storage.local.get(SWEEP_REPORT_KEY))[SWEEP_REPORT_KEY];
+  if (!report || !Object.hasOwn(report.targets, active.url)) return;
+  report.results[active.url] = active.observations;
+  await chrome.storage.local.set({ [SWEEP_REPORT_KEY]: report });
 }
 
 function isSweepUrl(value) {
@@ -221,7 +267,7 @@ async function nextSweepSearchBatch(urls) {
   return { batch, history: { day, urls: [...attempted] } };
 }
 
-async function sweepStart(requested, search = false) {
+async function sweepStart(requested, search = false, targets) {
   const current = await sweepUrls();
   if (current.length) {
     await ensureSweepAlarm();
@@ -232,7 +278,17 @@ async function sweepStart(requested, search = false) {
   const { batch, history } = search ? await nextSweepSearchBatch(urls) : { batch: urls.slice(0, 100) };
   await ensureSweepAlarm();
   const values = { [SWEEP_KEY]: batch };
-  if (history) values[SWEEP_SEARCH_HISTORY_KEY] = history;
+  if (history) {
+    values[SWEEP_SEARCH_HISTORY_KEY] = history;
+    values[SWEEP_REPORT_KEY] = {
+      targets: Object.fromEntries(batch.map((url) => {
+        const ids = targets?.[url];
+        return [url, Array.isArray(ids) ? [...new Set(ids.filter((id) =>
+          typeof id === 'string' && /^\d{1,19}$/.test(id)))] : []];
+      })),
+      results: {}
+    };
+  }
   await chrome.storage.local.set(values);
   await sweepStep().catch(logSweepError);
   return { urls: batch };
@@ -253,14 +309,16 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'SSP_SWEEP' && Array.isArray(msg.urls)) {
     work = () => sweepStart(msg.urls);
   } else if (msg.type === 'SSP_SWEEP_SEARCH' && Array.isArray(msg.urls)) {
-    work = () => sweepStart(msg.urls, true);
+    work = () => sweepStart(msg.urls, true, msg.targets);
   } else if (msg.type === 'SSP_SWEEP_STATUS') {
-    work = async () => ({ urls: await sweepUrls() });
+    work = async () => ({
+      urls: await sweepUrls(), report: (await chrome.storage.local.get(SWEEP_REPORT_KEY))[SWEEP_REPORT_KEY]
+    });
   } else {
     return;
   }
   withSweep(work)
-    .then(({ urls, busy }) => sendResponse({ ok: !busy, busy: Boolean(busy), queued: urls.length, urls }))
+    .then(({ urls, busy, report }) => sendResponse({ ok: !busy, busy: Boolean(busy), queued: urls.length, urls, report }))
     .catch((e) => { logSweepError(e); sendResponse({ ok: false }); });
   return true;
 });
