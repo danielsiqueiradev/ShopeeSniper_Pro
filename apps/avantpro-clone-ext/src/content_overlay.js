@@ -479,6 +479,31 @@
       .length >= 4;
   }
 
+  function scrollForLazyContent(onDone, shouldContinue) {
+    var steps = 10, i = 0;
+    var timer = setInterval(function () {
+      if (shouldContinue && !shouldContinue()) {
+        clearInterval(timer);
+        return;
+      }
+      var h = document.documentElement.scrollHeight;
+      window.scrollTo({ top: h * ++i / steps, behavior: 'smooth' });
+      if (i >= steps) {
+        clearInterval(timer);
+        if (onDone) setTimeout(onDone, 1500);
+      }
+    }, 900);
+  }
+
+  function startShopSearchSweep() {
+    var page = window.location;
+    if (!page || page.hash !== '#ssp-sweep' ||
+        !/^\/shop\/[1-9]\d*\/search$/.test(page.pathname) ||
+        !new URLSearchParams(page.search).get('keyword')?.trim()) return;
+    var sweepUrl = page.href;
+    scrollForLazyContent(null, function () { return window.location.href === sweepUrl; });
+  }
+
   function refreshTopBar() {
     if (!hasProductGrid() || items.size === 0) return;
     var bar = document.getElementById('ssp-topbar');
@@ -567,23 +592,14 @@
     // extra = indetectável (fetch manual era flagrado: requests da
     // Shopee são assinados, um fetch nosso não carrega a assinatura)
     bar.querySelector('#ssp-enrich').onclick = function () {
-      var steps = 10, i = 0;
-      var timer = setInterval(function () {
-        i++;
-        var h = document.documentElement.scrollHeight;
-        window.scrollTo({ top: h * i / steps, behavior: 'smooth' });
-        if (i >= steps) {
-          clearInterval(timer);
-          // a página terminou de carregar os dados lazy — hora de
-          // julgar os cards e trackar as oportunidades 💎
-          setTimeout(function () {
-            var nFound = autoTrackOpportunities();
-            var tb = bar.querySelector('#ssp-enrich');
-            if (tb && nFound) tb.textContent = '🔎 +' + nFound + ' 📌';
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }, 1500);
-        }
-      }, 900);
+      scrollForLazyContent(function () {
+        // a página terminou de carregar os dados lazy — hora de
+        // julgar os cards e trackar as oportunidades 💎
+        var nFound = autoTrackOpportunities();
+        var tb = bar.querySelector('#ssp-enrich');
+        if (tb && nFound) tb.textContent = '🔎 +' + nFound + ' 📌';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
     };
     // painel 📌: lista os trackados com link direto pra PDP — o fluxo
     // diário é abrir cada link (a página carrega get_pc sozinha) pra
@@ -1680,4 +1696,5 @@
   // baixa os itens 📌 do Supabase (sync entre PCs) → SSP_TRACK_RESULT
   safeSend({ type: 'SSP_TRACK_LIST' });
   schedulePaint();
+  startShopSearchSweep();
 })();

@@ -11,21 +11,23 @@ const overlay = source.replace(/\}\)\(\);\s*$/, `
 })();`);
 const product = (id) => 'https://fixture.invalid/product/1/' + id;
 
-function fixture(paused = false) {
+function fixture(paused = false, href = product(2)) {
   let receive, reply, drawer, csv, flush;
-  const messages = [], fields = new Map();
+  const messages = [], fields = new Map(), scrolls = [], intervals = new Map();
   const links = [{ href: product(2) }];
-  const location = { href: product(2) };
+  const location = new URL(href);
   const bar = { querySelector: () => ({}) };
   const ctx = {
     console: { log() {}, warn() {} },
     Blob,
     URL: { createObjectURL: (blob) => { csv = blob; return 'blob:fixture'; }, revokeObjectURL() {} },
+    URLSearchParams,
     location,
-    window: { addEventListener: (_type, fn) => { receive = fn; } },
+    window: { location, addEventListener: (_type, fn) => { receive = fn; },
+      scrollTo: ({ top }) => scrolls.push(top) },
     localStorage: { getItem: (key) => key === 'ssp_tracker_on' && paused ? '0' : null, setItem() {} },
     document: {
-      documentElement: {},
+      documentElement: { scrollHeight: 1000 },
       body: { innerText: '', appendChild: (node) => { drawer = node; } },
       getElementById: (id) => id === 'ssp-drawer' ? drawer : id === 'ssp-topbar' ? bar : null,
       querySelectorAll: (selector) => selector.startsWith('a[') ? links : [],
@@ -41,16 +43,55 @@ function fixture(paused = false) {
       sendMessage: (msg) => messages.push(msg)
     } },
     MutationObserver: class { observe() {} },
-    setInterval(fn, delay) { if (delay === 5000) flush = fn; }, setTimeout() {}
+    setInterval(fn, delay) {
+      intervals.set(delay, fn);
+      if (delay === 5000) flush = fn;
+      return delay;
+    },
+    clearInterval: (timer) => intervals.delete(timer),
+    setTimeout() {}
   };
   runInNewContext(overlay, ctx);
   messages.length = 0;
   return {
-    ...ctx.state, location, messages, reply, fields, links, bar, flush,
+    ...ctx.state, location, messages, reply, fields, links, bar, flush, scrolls, intervals,
     receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
     drawer: () => drawer, csv: () => csv.text()
   };
 }
+
+const shopSearch = 'https://fixture.invalid/shop/1/search?keyword=fixture';
+
+test('a marked shop search scrolls without clicking the overlay and queues a lazy result by item ID', () => {
+  const browser = fixture(false, shopSearch + '#ssp-sweep');
+  assert.ok(browser.intervals.has(900));
+  browser.intervals.get(900)();
+  assert.deepEqual(browser.scrolls, [100]);
+  assert.deepEqual(browser.messages, []);
+  browser.receive({ data: { results: [{ item_basic: { itemid: 10, shopid: 1, sold: 38 } }] } });
+  for (let i = 1; i < 11; i++) browser.intervals.get(900)?.();
+  assert.deepEqual(browser.scrolls, [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]);
+  assert.equal(browser.intervals.has(900), false);
+  assert.deepEqual(browser.messages.map(({ type }) => type), ['SSP_INGEST']);
+  browser.flush();
+  const batch = browser.messages.find((msg) => msg.type === 'SSP_INGEST_ITEMS');
+  assert.deepEqual(Array.from(batch.items, (item) => [item.itemid, item.shopid, item.sold]), [[10, 1, 38]]);
+});
+
+test('manual shop searches, product sweeps and verification pages do not auto-scroll', () => {
+  for (const url of [shopSearch, product(2) + '#ssp-sweep',
+    'https://fixture.invalid/shop/1/search?keyword=%20#ssp-sweep',
+    'https://fixture.invalid/verify/traffic?keyword=fixture#ssp-sweep']) {
+    assert.equal(fixture(false, url).intervals.has(900), false, url);
+  }
+
+  const browser = fixture(false, shopSearch + '#ssp-sweep');
+  browser.intervals.get(900)();
+  browser.location.pathname = '/verify/traffic';
+  browser.intervals.get(900)();
+  assert.deepEqual(browser.scrolls, [100]);
+  assert.equal(browser.intervals.has(900), false);
+});
 
 test('repeated rating payloads keep one entry per review key', () => {
   const browser = fixture();
