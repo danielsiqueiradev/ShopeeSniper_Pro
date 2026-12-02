@@ -187,19 +187,22 @@ test('monthly diagnostics isolate each tab visit and do not change sweep timing'
   });
   const originalUrl = [...browser.tabs.values()][0].url;
   await browser.observe({
-    route: '/api/v4/shop/search_items', error: 90309999,
+    route: '/api/v4/shop/search_items', error: 90309999, httpError: 403,
     items: [{ id: '10', sold_30_days: 0 }, { id: '20', sold: 17, historical_sold: 17 }, { id: '30' }]
   });
   assert.deepEqual(browser.visits, [one]);
   const next = await browser.tick();
   assert.equal(next.queued, 1);
   assert.deepEqual(next.report.results[one], {
-    seen: { 10: 3, 20: 2, 30: 1, 40: 0 }, routes: ['/api/v4/shop/search_items'], errors: [90309999], listening: true
+    seen: { 10: 3, 20: 2, 30: 1, 40: 0 }, routes: ['/api/v4/shop/search_items'],
+    errors: [90309999], httpErrors: [403], listening: true
   });
   await browser.observe({ items: [{ id: '10', sold: 90 }] }, { url: originalUrl });
   const finished = await browser.tick();
   assert.equal(finished.queued, 0);
-  assert.deepEqual(finished.report.results[two], { seen: { 10: 0 }, routes: [], errors: [], listening: false });
+  assert.deepEqual(finished.report.results[two], {
+    seen: { 10: 0 }, routes: [], errors: [], httpErrors: [], listening: false
+  });
 });
 
 test('only the deployed dashboard can read saved monthly diagnostics', async () => {
@@ -312,6 +315,10 @@ test('dashboard groups tracked keywords per shop and reports measured monthly co
   assert.match(reportField.value, /30: apareceu sem vendas 30d/);
   assert.match(reportField.value, /50: não apareceu/);
   assert.match(reportField.value, /APIs: \/api\/v4\/shop\/search_items/);
+  assert.match(ctx.sweepReportText({
+    targets: { [search]: ['50'] },
+    results: { [search]: { listening: true, seen: {}, errors: [], httpErrors: [403], routes: [] } }
+  }), /50: não confirmado · erro HTTP 403/);
   assert.deepEqual(Array.from(ctx.sweepSearchUrls()), [
     search, shopSearch('a%C3%A7%C3%BAcar%20%26%20mel%20org%C3%A2nico'),
     'https://shopee.com.br/shop/2/search?keyword=squishy%20taba'

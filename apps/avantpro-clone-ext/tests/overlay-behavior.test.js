@@ -57,8 +57,8 @@ function fixture(paused = false, href = product(2), scripts = []) {
   return {
     ...ctx.state, location, messages, initial, posted, reply, fields, links, bar, flush, scrolls, intervals,
     receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
-    observe: (payload, error) => receive({ source: ctx.window,
-      data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test?ignored=1', payload, error } }),
+    observe: (payload, error, httpError) => receive({ source: ctx.window,
+      data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test?ignored=1', payload, error, httpError } }),
     drawer: () => drawer, csv: () => csv.text()
   };
 }
@@ -72,9 +72,10 @@ test('only a marked shop search reports DOM matches, API sales, and errors', () 
   assert.equal(initial.items[0].id, '2');
   assert.equal(initial.items[0].sold, undefined);
   assert.equal(browser.posted[0].source, 'SSP_SWEEP_READY');
-  browser.observe(null, 90309999);
+  browser.observe(null, 90309999, 403);
   assert.equal(browser.messages[0].route, '/api/test');
   assert.equal(browser.messages[0].error, 90309999);
+  assert.equal(browser.messages[0].httpError, 403);
   browser.observe({ data: { items: [{ item_basic: { itemid: 10, sold_30_days: 0 } }] } });
   assert.equal(browser.messages[1].items[0].sold_30_days, 0);
   browser.location.href = shopSearch;

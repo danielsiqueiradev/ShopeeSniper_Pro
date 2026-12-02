@@ -1576,7 +1576,8 @@
     var lines = [];
     Object.keys(report.results).forEach(function (url) {
       var page = report.results[url];
-      var errors = page.errors.map(function (code) { return 'erro Shopee ' + code; });
+      var errors = page.errors.map(function (code) { return 'erro Shopee ' + code; })
+        .concat((page.httpErrors || []).map(function (status) { return 'erro HTTP ' + status; }));
       var statuses = ['não apareceu', 'apareceu sem vendas 30d',
                       'apareceu sem vendas 30d (só acumulado)', 'apareceu com vendas 30d'];
       lines.push(url);

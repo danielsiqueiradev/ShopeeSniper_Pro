@@ -122,7 +122,7 @@
     });
   }
 
-  function emit(route, payload, error) {
+  function emit(route, payload, error, status) {
     try {
       if (payload) window.__SSP_SEEN = true;
       var event = {
@@ -130,6 +130,7 @@
         route: route,
         payload: payload,
         error: error,
+        httpError: searchSweep && status >= 400 && status <= 599 ? status : undefined,
         captured_at: Date.now() / 1000
       };
       if (sweepBacklog) {
@@ -141,17 +142,21 @@
     } catch (e) { /* nunca quebrar a página */ }
   }
 
-  function handleJson(route, json) {
+  function handleJson(route, json, status) {
     try {
       var error = searchSweep ? Number(json?.error) : 0;
       if (!looksInteresting(json, 0, { n: 0 })) {
-        if (searchSweep) emit(route, null, error);
+        if (searchSweep) emit(route, null, error, status);
         return;
       }
       var clean = normalizePrices(JSON.parse(JSON.stringify(json)));
       enrichItems(clean);
-      emit(route, clean, error);
+      emit(route, clean, error, status);
     } catch (e) { /* payload não-JSON ou circular: ignora */ }
+  }
+
+  function reportHttpFailure(route, status) {
+    if (searchSweep && status >= 400 && status <= 599) emit(route, null, undefined, status);
   }
 
   // ---------- fetch ----------
@@ -164,8 +169,8 @@
     return origFetch.apply(this, args).then(function (resp) {
       if (route) {
         resp.clone().json()
-          .then(function (j) { handleJson(route, j); })
-          .catch(function () {});
+          .then(function (j) { handleJson(route, j, resp.status); })
+          .catch(function () { reportHttpFailure(route, resp.status); });
       }
       return resp;
     });
@@ -179,8 +184,8 @@
     if (!this.__ssp_route) return;
     try {
       var j = JSON.parse(this.responseText);
-      handleJson(this.__ssp_route, j);
-    } catch (e) {}
+      handleJson(this.__ssp_route, j, this.status);
+    } catch (e) { reportHttpFailure(this.__ssp_route, this.status); }
   }
 
   XMLHttpRequest.prototype.open = function (method, url) {

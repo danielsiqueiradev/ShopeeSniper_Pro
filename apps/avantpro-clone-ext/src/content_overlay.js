@@ -287,7 +287,7 @@
       if (sweepUrl && window.location.href === sweepUrl && ev.source === window) {
         var route = d.route.match(/\/api\/[^?#]*/);
         safeSend({
-          type: 'SSP_SWEEP_OBSERVED', route: route && route[0], error: d.error,
+          type: 'SSP_SWEEP_OBSERVED', route: route && route[0], error: d.error, httpError: d.httpError,
           items: payload ? extractItems(payload).map(sweepObservationItem) : []
         });
       }

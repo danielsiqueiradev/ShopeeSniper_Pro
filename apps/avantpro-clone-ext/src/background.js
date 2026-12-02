@@ -201,7 +201,7 @@ async function sweepStep() {
     const report = (await chrome.storage.local.get(SWEEP_REPORT_KEY))[SWEEP_REPORT_KEY];
     const ids = report?.targets[activePage.url];
     if (ids) activePage.observations = {
-      seen: Object.fromEntries(ids.map((id) => [id, 0])), routes: [], errors: [], listening: false
+      seen: Object.fromEntries(ids.map((id) => [id, 0])), routes: [], errors: [], httpErrors: [], listening: false
     };
   }
   await chrome.storage.session.set({ [SWEEP_KEY]: activePage });
@@ -227,6 +227,10 @@ async function recordSweepObservation(msg, sender) {
   if (typeof msg.route === 'string' && /^\/api\/[\w/.-]{1,150}$/.test(msg.route) &&
       !routes.includes(msg.route)) routes.push(msg.route);
   if (Number.isSafeInteger(msg.error) && msg.error > 0 && !errors.includes(msg.error)) errors.push(msg.error);
+  if (Number.isSafeInteger(msg.httpError) && msg.httpError >= 400 && msg.httpError <= 599) {
+    const httpErrors = active.observations.httpErrors ||= [];
+    if (!httpErrors.includes(msg.httpError)) httpErrors.push(msg.httpError);
+  }
   active.observations.listening = true;
   await chrome.storage.session.set({ [SWEEP_KEY]: active });
 }

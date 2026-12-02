@@ -8,7 +8,7 @@ const interceptor = readFileSync(path.join(__dirname, '../src/interceptor.js'), 
 const api = 'https://fixture.invalid/api/v4/item/get';
 const page = 'https://fixture.invalid/page';
 
-function fixture(hash) {
+function fixture(hash, status = 200) {
   const messages = [], responses = [], calls = [];
   let receive;
   class XMLHttpRequest {
@@ -24,9 +24,9 @@ function fixture(hash) {
     XMLHttpRequest, console: { log() {} },
     fetch: async (input) => {
       calls.push(input);
-      const response = { clone: () => ({
+      const response = { status, clone: () => ({
         json: async () => {
-          if (calls.length === 4) throw Error('not JSON');
+          if (calls.length === 4 || status === 503) throw Error('not JSON');
           return { itemid: calls.length };
         }
       }) };
@@ -100,4 +100,20 @@ test('fetch accepts strings, Request and URL and returns the original response',
   }
   assert.deepEqual(browser.calls, inputs);
   assert.deepEqual(browser.messages.map((m) => m.payload.itemid), [1, 2, 3]);
+});
+
+test('a sweep captures HTTP failures even with no Shopee JSON error code', async () => {
+  const browser = fixture('#ssp-sweep', 503);
+  const search = '/api/v4/shop/search_items';
+  const xhr = new browser.XMLHttpRequest();
+  xhr.open('GET', search);
+  xhr.status = 403;
+  xhr.responseText = '{}';
+  xhr.send();
+
+  const response = await browser.fetch(search);
+  await new Promise(setImmediate);
+  assert.equal(response, browser.responses[0]);
+  assert.deepEqual(browser.messages.map(({ route, payload, httpError }) => [route, payload, httpError]),
+    [[search, null, 403], [search, null, 503]]);
 });
