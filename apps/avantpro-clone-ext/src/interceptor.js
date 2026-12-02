@@ -108,26 +108,55 @@
     return false;
   }
 
-  function emit(route, payload) {
+  var sweepPage = window.location;
+  var searchSweep = sweepPage?.hash === '#ssp-sweep' &&
+    /^\/shop\/[1-9]\d*\/search$/.test(sweepPage.pathname) &&
+    Boolean(new URLSearchParams(sweepPage.search).get('keyword')?.trim());
+  var sweepBacklog = searchSweep ? [] : null;
+  if (sweepBacklog) {
+    window.addEventListener('message', function (ev) {
+      if (ev.source !== window || ev.data?.source !== 'SSP_SWEEP_READY' || !sweepBacklog) return;
+      var queued = sweepBacklog;
+      sweepBacklog = null;
+      queued.forEach(function (event) { window.postMessage(event, '*'); });
+    });
+  }
+
+  function emit(route, payload, error, status) {
     try {
-      window.__SSP_SEEN = true;
-      window.postMessage({
+      if (payload) window.__SSP_SEEN = true;
+      var event = {
         source: 'SHOPEE_SNIPER_INTERCEPT',
         route: route,
         payload: payload,
+        error: error,
+        httpError: searchSweep && status >= 400 && status <= 599 ? status : undefined,
         captured_at: Date.now() / 1000
-      }, '*');
+      };
+      if (sweepBacklog) {
+        if (sweepBacklog.length === 32) sweepBacklog.shift();
+        sweepBacklog.push(Object.assign({ diagnosticOnly: true }, event));
+      }
+      window.postMessage(event, '*');
       console.log('[ShopeeSniper]', route);
     } catch (e) { /* nunca quebrar a página */ }
   }
 
-  function handleJson(route, json) {
+  function handleJson(route, json, status) {
     try {
-      if (!looksInteresting(json, 0, { n: 0 })) return;
+      var error = searchSweep ? Number(json?.error) : 0;
+      if (!looksInteresting(json, 0, { n: 0 })) {
+        if (searchSweep) emit(route, null, error, status);
+        return;
+      }
       var clean = normalizePrices(JSON.parse(JSON.stringify(json)));
       enrichItems(clean);
-      emit(route, clean);
+      emit(route, clean, error, status);
     } catch (e) { /* payload não-JSON ou circular: ignora */ }
+  }
+
+  function reportHttpFailure(route, status) {
+    if (searchSweep && status >= 400 && status <= 599) emit(route, null, undefined, status);
   }
 
   // ---------- fetch ----------
@@ -140,8 +169,8 @@
     return origFetch.apply(this, args).then(function (resp) {
       if (route) {
         resp.clone().json()
-          .then(function (j) { handleJson(route, j); })
-          .catch(function () {});
+          .then(function (j) { handleJson(route, j, resp.status); })
+          .catch(function () { reportHttpFailure(route, resp.status); });
       }
       return resp;
     });
@@ -155,8 +184,8 @@
     if (!this.__ssp_route) return;
     try {
       var j = JSON.parse(this.responseText);
-      handleJson(this.__ssp_route, j);
-    } catch (e) {}
+      handleJson(this.__ssp_route, j, this.status);
+    } catch (e) { reportHttpFailure(this.__ssp_route, this.status); }
   }
 
   XMLHttpRequest.prototype.open = function (method, url) {

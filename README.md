@@ -111,6 +111,9 @@ Com a extensão atualizada e recarregada, o Chrome abre até 20 buscas
 distintas em uma única aba de fundo, em intervalos de cerca de
 30 segundos. Se uma varredura já estiver em andamento, aguarde o fim
 da fila. Cada nova rodada prioriza as buscas ainda não tentadas no dia.
+Em **Diagnóstico da última varredura de vendas 30d**, copie o resumo por
+item, com as rotas capturadas e eventuais erros da Shopee. O resumo fica
+na extensão e indica o que a aba encontrou, não o que foi gravado.
 Só entram no indicador os valores gravados no Supabase: uma busca pode
 não mostrar o item ou não fornecer o dado. O texto
 “X vendidos” do card não é tratado como vendas de 30 dias. A varredura

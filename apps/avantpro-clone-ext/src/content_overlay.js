@@ -274,11 +274,25 @@
   // ======================================================================
   // Captura
   // ======================================================================
+  var sweepPage = window.location;
+  var sweepUrl = sweepPage?.hash === '#ssp-sweep' && /^\/shop\/[1-9]\d*\/search$/.test(sweepPage.pathname) &&
+    new URLSearchParams(sweepPage.search).get('keyword')?.trim()
+    ? sweepPage.href : null;
+  var sweepCardsSeen = new Set();
   window.addEventListener('message', function (ev) {
     var d = ev.data;
-    if (!d || d.source !== 'SHOPEE_SNIPER_INTERCEPT' || typeof d.route !== 'string' ||
-        !d.payload || typeof d.payload !== 'object') return;
-    try { handlePayload(d.route, d.payload); } catch (e) {
+    if (!d || d.source !== 'SHOPEE_SNIPER_INTERCEPT' || typeof d.route !== 'string') return;
+    var payload = d.payload && typeof d.payload === 'object' ? d.payload : null;
+    try {
+      if (sweepUrl && window.location.href === sweepUrl && ev.source === window) {
+        var route = d.route.match(/\/api\/[^?#]*/);
+        safeSend({
+          type: 'SSP_SWEEP_OBSERVED', route: route && route[0], error: d.error, httpError: d.httpError,
+          items: payload ? extractItems(payload).map(sweepObservationItem) : []
+        });
+      }
+      if (payload && !d.diagnosticOnly) handlePayload(d.route, payload);
+    } catch (e) {
       console.warn('[ShopeeSniper] erro no payload', e);
     }
   });
@@ -775,6 +789,7 @@
   function harvestEmbeddedData() {
     var scripts = document.querySelectorAll('script');
     var found = 0;
+    var observations = sweepUrl && window.location.href === sweepUrl ? [] : null;
     for (var i = 0; i < scripts.length; i++) {
       var t = scripts[i].textContent;
       if (!t || t.length < 100 || t.indexOf('itemid') === -1) continue;
@@ -788,12 +803,14 @@
           if (!id) return;
           normalizeEmbeddedPrices(it);
           normItem(it);
+          if (observations) observations.push(sweepObservationItem(it));
           if (!items.has(String(id))) items.set(String(id), it);
           queueItem(items.get(String(id)));
           found++;
         });
       } catch (e) { /* script não é JSON puro — pula */ }
     }
+    if (observations?.length) safeSend({ type: 'SSP_SWEEP_OBSERVED', items: observations });
     if (found) console.log('[ShopeeSniper] SSR: ' + found + ' itens do HTML');
   }
 
@@ -819,6 +836,27 @@
     return card.matches('a[href*="-i."], a[href*="/product/"]')
       ? card
       : card.querySelector('a[href*="-i."], a[href*="/product/"]');
+  }
+
+  function sweepObservationItem(it) {
+    return {
+      id: it.itemid || it.item_id,
+      sold_30_days: it.sold_30_days, sold: it.sold, historical_sold: it.historical_sold,
+      item_status: Boolean(it.item_status || it.models || it.description || it.attributes)
+    };
+  }
+
+  function reportSweepCards(initial) {
+    if (!sweepUrl || window.location.href !== sweepUrl) return;
+    var found = [];
+    document.querySelectorAll('a[href*="-i."], a[href*="/product/"]').forEach(function (link) {
+      var ids = parseIds(link.href);
+      if (ids && !sweepCardsSeen.has(ids.itemid)) {
+        sweepCardsSeen.add(ids.itemid);
+        found.push({ id: ids.itemid });
+      }
+    });
+    if (initial || found.length) safeSend({ type: 'SSP_SWEEP_OBSERVED', items: found });
   }
 
   // o slug do link carrega o nome do produto: /Boneca-Fada-i.1.2 →
@@ -1678,6 +1716,7 @@
     if (paintTimer) return;
     paintTimer = setTimeout(function () {
       paintTimer = null;
+      reportSweepCards(false);
       refreshTopBar();
       decorateVisibleCards();
       maybeRenderDrawer();
@@ -1697,4 +1736,8 @@
   safeSend({ type: 'SSP_TRACK_LIST' });
   schedulePaint();
   startShopSearchSweep();
+  if (sweepUrl) {
+    reportSweepCards(true);
+    window.postMessage({ source: 'SSP_SWEEP_READY' }, '*');
+  }
 })();
