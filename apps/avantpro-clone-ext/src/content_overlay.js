@@ -288,13 +288,7 @@
         var route = d.route.match(/\/api\/[^?#]*/);
         safeSend({
           type: 'SSP_SWEEP_OBSERVED', route: route && route[0], error: d.error,
-          items: payload ? extractItems(payload).map(function (it) {
-            return {
-              id: it.itemid || it.item_id,
-              sold_30_days: it.sold_30_days, sold: it.sold, historical_sold: it.historical_sold,
-              item_status: Boolean(it.item_status || it.models || it.description || it.attributes)
-            };
-          }) : []
+          items: payload ? extractItems(payload).map(sweepObservationItem) : []
         });
       }
       if (payload && !d.diagnosticOnly) handlePayload(d.route, payload);
@@ -795,6 +789,7 @@
   function harvestEmbeddedData() {
     var scripts = document.querySelectorAll('script');
     var found = 0;
+    var observations = sweepUrl && window.location.href === sweepUrl ? [] : null;
     for (var i = 0; i < scripts.length; i++) {
       var t = scripts[i].textContent;
       if (!t || t.length < 100 || t.indexOf('itemid') === -1) continue;
@@ -808,12 +803,14 @@
           if (!id) return;
           normalizeEmbeddedPrices(it);
           normItem(it);
+          if (observations) observations.push(sweepObservationItem(it));
           if (!items.has(String(id))) items.set(String(id), it);
           queueItem(items.get(String(id)));
           found++;
         });
       } catch (e) { /* script não é JSON puro — pula */ }
     }
+    if (observations?.length) safeSend({ type: 'SSP_SWEEP_OBSERVED', items: observations });
     if (found) console.log('[ShopeeSniper] SSR: ' + found + ' itens do HTML');
   }
 
@@ -839,6 +836,14 @@
     return card.matches('a[href*="-i."], a[href*="/product/"]')
       ? card
       : card.querySelector('a[href*="-i."], a[href*="/product/"]');
+  }
+
+  function sweepObservationItem(it) {
+    return {
+      id: it.itemid || it.item_id,
+      sold_30_days: it.sold_30_days, sold: it.sold, historical_sold: it.historical_sold,
+      item_status: Boolean(it.item_status || it.models || it.description || it.attributes)
+    };
   }
 
   function reportSweepCards(initial) {

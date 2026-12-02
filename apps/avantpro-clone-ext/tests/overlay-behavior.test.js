@@ -11,10 +11,10 @@ const overlay = source.replace(/\}\)\(\);\s*$/, `
 })();`);
 const product = (id) => 'https://fixture.invalid/product/1/' + id;
 
-function fixture(paused = false, href = product(2)) {
+function fixture(paused = false, href = product(2), scripts = []) {
   let receive, reply, drawer, csv, flush;
   const messages = [], initial = [], posted = [], fields = new Map(), scrolls = [], intervals = new Map();
-  const links = [{ href: product(2) }];
+  const links = [{ href: product(2), innerText: '10mil+ Vendidos' }];
   const location = new URL(href);
   const bar = { querySelector: () => ({}) };
   const ctx = {
@@ -30,7 +30,7 @@ function fixture(paused = false, href = product(2)) {
       documentElement: { scrollHeight: 1000 },
       body: { innerText: '', appendChild: (node) => { drawer = node; } },
       getElementById: (id) => id === 'ssp-drawer' ? drawer : id === 'ssp-topbar' ? bar : null,
-      querySelectorAll: (selector) => selector.startsWith('a[') ? links : [],
+      querySelectorAll: (selector) => selector.startsWith('a[') ? links : selector === 'script' ? scripts : [],
       createElement: (tag) => tag === 'a' ? { click() {} } : {
         dataset: {},
         querySelector: (selector) => fields.get(selector) || {},
@@ -70,6 +70,7 @@ test('only a marked shop search reports DOM matches, API sales, and errors', () 
   const browser = fixture(false, href);
   const initial = browser.initial.find((msg) => msg.type === 'SSP_SWEEP_OBSERVED');
   assert.equal(initial.items[0].id, '2');
+  assert.equal(initial.items[0].sold, undefined);
   assert.equal(browser.posted[0].source, 'SSP_SWEEP_READY');
   browser.observe(null, 90309999);
   assert.equal(browser.messages[0].route, '/api/test');
@@ -80,6 +81,15 @@ test('only a marked shop search reports DOM matches, API sales, and errors', () 
   browser.observe(null, 90309999);
   assert.equal(browser.messages.length, 3);
   assert.equal(fixture(false, shopSearch).posted.length, 0);
+});
+
+test('structured monthly sales in the initial HTML are reported without any API response', () => {
+  const script = JSON.stringify({ data: { items: [{
+    itemid: 2, sold_30_days: 0, name: 'Produto com vendas de 30 dias no HTML inicial'
+  }] } });
+  const browser = fixture(false, shopSearch + '#ssp-sweep', [{ textContent: script }]);
+  assert.ok(browser.initial.some((msg) => msg.type === 'SSP_SWEEP_OBSERVED' &&
+    msg.items.some((item) => item.id === 2 && item.sold_30_days === 0)));
 });
 
 test('a marked shop search scrolls without clicking the overlay and queues a lazy result by item ID', () => {
