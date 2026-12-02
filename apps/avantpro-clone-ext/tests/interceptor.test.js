@@ -35,7 +35,7 @@ function fixture(hash, status = 200) {
     },
     localStorage: { removeItem() {} },
     setInterval() {},
-    location: { hash, pathname: '/shop/7/search', search: '?keyword=fixture' }, URLSearchParams,
+    location: { hash, pathname: '/shop/7/search', search: '?sortBy=sales' },
     addEventListener(type, handler) { if (type === 'message') receive = handler; },
     postMessage: (msg) => messages.push(msg)
   };
@@ -116,4 +116,28 @@ test('a sweep captures HTTP failures even with no Shopee JSON error code', async
   assert.equal(response, browser.responses[0]);
   assert.deepEqual(browser.messages.map(({ route, payload, httpError }) => [route, payload, httpError]),
     [[search, null, 403], [search, null, 503]]);
+});
+
+test('a sweep records a listing route even when its item array is empty', () => {
+  const browser = fixture('#ssp-sweep');
+  const xhr = new browser.XMLHttpRequest();
+  const shop = '/api/v4/shop/search_items?match_id=7';
+  const global = '/api/v4/search/search_items';
+  for (const [route, status, body] of [
+    [shop, 200, { data: { items: [] } }],
+    [global, 200, { data: { items: [{ item_basic: { itemid: 10 } }] } }],
+    [shop, 200, { error: 90309999, data: { items: [] } }],
+    [shop, 403, { data: { items: [] } }],
+    [shop, 200, { data: {} }],
+    ['/api/v4/account/subaccount', 200, { data: { items: [] } }]
+  ]) {
+    xhr.open('GET', route);
+    xhr.status = status;
+    xhr.responseText = JSON.stringify(body);
+    xhr.send();
+  }
+  assert.equal(browser.messages[0].route, shop);
+  assert.equal(browser.messages[0].payload, null);
+  assert.deepEqual(browser.messages.map(({ listingResult }) => listingResult),
+    ['empty', 'items', undefined, undefined, undefined, undefined]);
 });

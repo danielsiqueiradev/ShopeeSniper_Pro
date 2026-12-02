@@ -231,6 +231,9 @@ async function recordSweepObservation(msg, sender) {
     const httpErrors = active.observations.httpErrors ||= [];
     if (!httpErrors.includes(msg.httpError)) httpErrors.push(msg.httpError);
   }
+  if (msg.listingResult === 'items' || (msg.listingResult === 'empty' && !active.observations.listingResult)) {
+    active.observations.listingResult = msg.listingResult;
+  }
   active.observations.listening = true;
   await chrome.storage.session.set({ [SWEEP_KEY]: active });
 }
@@ -253,7 +256,8 @@ function isSweepUrl(value) {
 function isSweepSearchUrl(value) {
   if (!isSweepUrl(value)) return false;
   const url = new URL(value);
-  return /^\/shop\/[1-9]\d*\/search$/.test(url.pathname) && Boolean(url.searchParams.get('keyword')?.trim());
+  return /^\/shop\/[1-9]\d*\/search$/.test(url.pathname) &&
+    value === 'https://shopee.com.br' + url.pathname + '?sortBy=sales';
 }
 
 async function nextSweepSearchBatch(urls) {

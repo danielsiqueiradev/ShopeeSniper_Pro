@@ -105,15 +105,15 @@ de `/api/v4/...` — nunca modifica requests. Configs opcionais em
 
 No painel **Trackados**, use **🔎 Vendas 30d** para buscar os itens
 selecionados ou, sem seleção, os que ainda não têm vendas 30d no snapshot
-de hoje. A busca usa as primeiras quatro palavras do nome e é feita
-dentro da loja do item; termos iguais na mesma loja viram uma só busca.
-Com a extensão atualizada e recarregada, o Chrome abre até 20 buscas
-distintas em uma única aba de fundo, em intervalos de cerca de
+de hoje. A varredura abre a vitrine de cada loja uma vez, sem palavra-chave,
+solicitando a ordenação por vendas. Com a extensão atualizada e recarregada,
+o Chrome abre até 20 lojas em uma única aba de fundo, em intervalos de cerca de
 30 segundos. Se uma varredura já estiver em andamento, aguarde o fim
-da fila. Cada nova rodada prioriza as buscas ainda não tentadas no dia.
+da fila. Cada nova rodada prioriza as lojas ainda não visitadas no dia.
 Em **Diagnóstico da última varredura de vendas 30d**, copie o resumo por
 item, com as rotas capturadas e eventuais erros da Shopee. O resumo fica
 na extensão e indica o que a aba encontrou, não o que foi gravado.
+“Busca vazia” indica que uma resposta de listagem trouxe zero itens.
 Só entram no indicador os valores gravados no Supabase: uma busca pode
 não mostrar o item ou não fornecer o dado. O texto
 “X vendidos” do card não é tratado como vendas de 30 dias. A varredura

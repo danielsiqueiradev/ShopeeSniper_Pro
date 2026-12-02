@@ -57,13 +57,13 @@ function fixture(paused = false, href = product(2), scripts = []) {
   return {
     ...ctx.state, location, messages, initial, posted, reply, fields, links, bar, flush, scrolls, intervals,
     receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
-    observe: (payload, error, httpError) => receive({ source: ctx.window,
-      data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test?ignored=1', payload, error, httpError } }),
+    observe: (payload, error, httpError, listingResult) => receive({ source: ctx.window,
+      data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test?ignored=1', payload, error, httpError, listingResult } }),
     drawer: () => drawer, csv: () => csv.text()
   };
 }
 
-const shopSearch = 'https://fixture.invalid/shop/1/search?keyword=fixture';
+const shopSearch = 'https://fixture.invalid/shop/1/search?sortBy=sales';
 
 test('only a marked shop search reports DOM matches, API sales, and errors', () => {
   const href = shopSearch + '#ssp-sweep';
@@ -78,9 +78,11 @@ test('only a marked shop search reports DOM matches, API sales, and errors', () 
   assert.equal(browser.messages[0].httpError, 403);
   browser.observe({ data: { items: [{ item_basic: { itemid: 10, sold_30_days: 0 } }] } });
   assert.equal(browser.messages[1].items[0].sold_30_days, 0);
+  browser.observe(null, 0, undefined, 'empty');
+  assert.equal(browser.messages[3].listingResult, 'empty');
   browser.location.href = shopSearch;
   browser.observe(null, 90309999);
-  assert.equal(browser.messages.length, 3);
+  assert.equal(browser.messages.length, 4);
   assert.equal(fixture(false, shopSearch).posted.length, 0);
 });
 

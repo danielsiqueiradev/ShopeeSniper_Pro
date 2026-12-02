@@ -111,7 +111,7 @@
   var sweepPage = window.location;
   var searchSweep = sweepPage?.hash === '#ssp-sweep' &&
     /^\/shop\/[1-9]\d*\/search$/.test(sweepPage.pathname) &&
-    Boolean(new URLSearchParams(sweepPage.search).get('keyword')?.trim());
+    sweepPage.search === '?sortBy=sales';
   var sweepBacklog = searchSweep ? [] : null;
   if (sweepBacklog) {
     window.addEventListener('message', function (ev) {
@@ -122,7 +122,17 @@
     });
   }
 
-  function emit(route, payload, error, status) {
+  function shopListingResult(route, json) {
+    if (!/\/api\/v\d+\/(?:search\/search_items|shop\/(?:search_items|rcmd_items|get_shop_page_items))$/.test(route.split(/[?#]/)[0])) return;
+    var data = json?.data;
+    if (Array.isArray(data?.items)) return data.items.length ? 'items' : 'empty';
+    var lists = Array.isArray(data?.sections) && data.sections
+      .filter(function (section) { return Array.isArray(section?.items); })
+      .map(function (section) { return section.items; });
+    if (lists?.length) return lists.some(function (items) { return items.length; }) ? 'items' : 'empty';
+  }
+
+  function emit(route, payload, error, status, listingResult) {
     try {
       if (payload) window.__SSP_SEEN = true;
       var event = {
@@ -131,6 +141,7 @@
         payload: payload,
         error: error,
         httpError: searchSweep && status >= 400 && status <= 599 ? status : undefined,
+        listingResult: listingResult,
         captured_at: Date.now() / 1000
       };
       if (sweepBacklog) {
@@ -145,13 +156,15 @@
   function handleJson(route, json, status) {
     try {
       var error = searchSweep ? Number(json?.error) : 0;
+      var listingResult = searchSweep && !error && status >= 200 && status < 300
+        ? shopListingResult(route, json) : undefined;
       if (!looksInteresting(json, 0, { n: 0 })) {
-        if (searchSweep) emit(route, null, error, status);
+        if (searchSweep) emit(route, null, error, status, listingResult);
         return;
       }
       var clean = normalizePrices(JSON.parse(JSON.stringify(json)));
       enrichItems(clean);
-      emit(route, clean, error, status);
+      emit(route, clean, error, status, listingResult);
     } catch (e) { /* payload não-JSON ou circular: ignora */ }
   }
 

@@ -276,7 +276,7 @@
   // ======================================================================
   var sweepPage = window.location;
   var sweepUrl = sweepPage?.hash === '#ssp-sweep' && /^\/shop\/[1-9]\d*\/search$/.test(sweepPage.pathname) &&
-    new URLSearchParams(sweepPage.search).get('keyword')?.trim()
+    sweepPage.search === '?sortBy=sales'
     ? sweepPage.href : null;
   var sweepCardsSeen = new Set();
   window.addEventListener('message', function (ev) {
@@ -288,6 +288,7 @@
         var route = d.route.match(/\/api\/[^?#]*/);
         safeSend({
           type: 'SSP_SWEEP_OBSERVED', route: route && route[0], error: d.error, httpError: d.httpError,
+          listingResult: d.listingResult,
           items: payload ? extractItems(payload).map(sweepObservationItem) : []
         });
       }
@@ -510,11 +511,7 @@
   }
 
   function startShopSearchSweep() {
-    var page = window.location;
-    if (!page || page.hash !== '#ssp-sweep' ||
-        !/^\/shop\/[1-9]\d*\/search$/.test(page.pathname) ||
-        !new URLSearchParams(page.search).get('keyword')?.trim()) return;
-    var sweepUrl = page.href;
+    if (!sweepUrl) return;
     scrollForLazyContent(null, function () { return window.location.href === sweepUrl; });
   }
 
