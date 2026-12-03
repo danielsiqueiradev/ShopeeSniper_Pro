@@ -584,17 +584,26 @@ async function fetchTrackedStats(ids) {
 async function fetchLatestSnapshot(itemid) {
   const c = await cfg();
   if (!c.supabaseUrl || !c.supabaseKey || !itemid) return null;
+  const url = `${c.supabaseUrl}/rest/v1/product_daily_snapshots?item_id=eq.${encodeURIComponent(itemid)}`;
+  const latest = '&order=snapshot_date.desc&limit=1';
+  const headers = { 'apikey': c.supabaseKey, 'Authorization': `Bearer ${c.supabaseKey}` };
   const r = await fetch(
-    `${c.supabaseUrl}/rest/v1/product_daily_snapshots` +
-    `?item_id=eq.${encodeURIComponent(itemid)}` +
-    `&select=price,sold_30_days,stock,rating_star,historical_sold,snapshot_date` +
-    `&order=snapshot_date.desc&limit=1`,
-    { headers: { 'apikey': c.supabaseKey,
-                 'Authorization': `Bearer ${c.supabaseKey}` } }
+    url + '&select=price,sold_30_days,stock,rating_star,historical_sold,snapshot_date' + latest,
+    { headers }
   );
   if (!r.ok) return null;
-  const rows = await r.json();
-  return rows[0] || null;
+  const [snapshot] = await r.json();
+  if (!snapshot || snapshot.historical_sold != null) return snapshot || null;
+  try {
+    const history = await fetch(url + '&select=historical_sold&historical_sold=not.is.null' + latest, { headers });
+    if (history.ok) {
+      const [found] = await history.json();
+      if (found) return { ...snapshot, historical_sold: found.historical_sold };
+    }
+  } catch {
+    return snapshot;
+  }
+  return snapshot;
 }
 
 // opportunity_score + sinal de cada item trackado (vw_breach_opportunities)

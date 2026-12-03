@@ -88,6 +88,35 @@ test('shop search item_basic sales are sent to the RPC as monthly sales', async 
   }), [[10, 7, 38, 100], [10, 7, 38, 100]]);
 });
 
+test('PDP stats fill only missing lifetime sales from the latest snapshot with a count', async () => {
+  const latest = { snapshot_date: '2026-12-02', price: 20, stock: 5, sold_30_days: 3, historical_sold: null };
+  const older = { snapshot_date: '2026-12-01', price: 18, stock: 10, sold_30_days: 2, historical_sold: 40 };
+  const browser = fixture(async (url) => ok([
+    ...(url.searchParams.has('historical_sold') ? [] : [latest]), older
+  ].slice(0, Number(url.searchParams.get('limit')))));
+  await browser.message({ type: 'SSP_ITEM_STATS', itemid: '2' });
+  const queries = browser.requests.map(({ url }) => new URL(url).searchParams);
+  assert.deepEqual(queries.map((q) => [q.get('item_id'), q.get('order'), q.get('limit'), q.get('historical_sold')]), [
+    ['eq.2', 'snapshot_date.desc', '1', null],
+    ['eq.2', 'snapshot_date.desc', '1', 'not.is.null']
+  ]);
+  assert.equal(browser.replies[0].type, 'SSP_ITEM_STATS_RESULT');
+  assert.deepEqual({ ...browser.replies[0].stats }, { ...latest, historical_sold: 40 });
+});
+
+test('PDP stats keep zero as a known count and preserve latest fields if the fallback fails', async () => {
+  for (const count of [0, null]) {
+    const latest = { snapshot_date: '2026-12-02', stock: 5, historical_sold: count };
+    const browser = fixture(async (url) => {
+      if (url.searchParams.has('historical_sold')) throw Error('offline');
+      return ok([latest]);
+    });
+    await browser.message({ type: 'SSP_ITEM_STATS', itemid: '2' });
+    assert.equal(browser.requests.length, count == null ? 2 : 1);
+    assert.deepEqual({ ...browser.replies[0].stats }, latest);
+  }
+});
+
 test('tracker leaves the local cache alone on HTTP, network or configuration failure', async () => {
   const pins = { 1: { name: 'old', at: 1 }, 2: { name: 'recent', at: Date.now() } };
   for (const [fetch, configured] of [
