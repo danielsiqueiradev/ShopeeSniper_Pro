@@ -283,7 +283,7 @@ async function sweepStart(requested, search = false, targets) {
   }
   const urls = [...new Set(requested.filter(search ? isSweepSearchUrl : isSweepUrl))];
   if (!urls.length) return { urls };
-  const { batch, history } = search ? await nextSweepSearchBatch(urls) : { batch: urls.slice(0, 100) };
+  const { batch, history } = search ? await nextSweepSearchBatch(urls) : { batch: urls };
   await ensureSweepAlarm();
   const values = { [SWEEP_KEY]: batch };
   if (history) {
