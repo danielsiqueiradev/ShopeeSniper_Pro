@@ -1,5 +1,11 @@
 -- Migration 013 — preserva os campos conhecidos de capturas parciais.
 
+DO $migration$
+BEGIN
+IF to_regprocedure('ssp_private.ingest_shopee_batch(jsonb)') IS NOT NULL THEN
+    RETURN;
+END IF;
+
 CREATE OR REPLACE FUNCTION ingest_shopee_batch(payload JSONB)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -140,3 +146,4 @@ BEGIN
     );
 END;
 $$;
+END $migration$;

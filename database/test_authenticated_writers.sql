@@ -18,6 +18,8 @@ SELECT id, 'original' FROM generate_series(990000001, 990000009) id;
 INSERT INTO public.item_costs (item_id, unit_cost)
 SELECT id, 1 FROM generate_series(990000001, 990000009) id;
 
+\ir migrations/013_fix_ingest_batch.sql
+
 SET LOCAL SESSION AUTHORIZATION authenticator;
 
 DO $$
