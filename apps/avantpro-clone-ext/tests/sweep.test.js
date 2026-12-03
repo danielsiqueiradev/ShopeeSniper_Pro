@@ -113,6 +113,19 @@ test('an accepted queue survives worker and browser restarts without skipping th
   assert.equal(browser.tabs.size, 0);
 });
 
+test('a PDP sweep queues and visits all 133 requested product pages', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const urls = Array.from({ length: 133 }, (_, i) => 'https://shopee.com.br/product/1/' + (i + 1));
+  const started = await browser.message({ type: 'SSP_SWEEP', urls });
+  assert.equal(started.queued, urls.length);
+  assert.deepEqual(Array.from(started.urls), urls);
+  assert.deepEqual(browser.visits, urls.slice(0, 1));
+  for (const _url of urls) await browser.tick();
+  assert.equal((await browser.status()).queued, 0);
+  assert.deepEqual(browser.visits, urls);
+});
+
 test('a restored sweep tab reloads the interrupted PDP and closes without touching an unmarked tab', async () => {
   const browser = fakeBrowser();
   browser.worker();
