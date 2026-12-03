@@ -205,6 +205,15 @@
     return it.sold_30_days ?? it.sold ?? it.snapshot_sold_30_days;
   }
 
+  function lifetimeSales(it) {
+    return it.historical_sold ?? it.snapshot_historical_sold;
+  }
+
+  function lifetimeVelocity(it) {
+    var age = it.age_days;
+    return age ? ((lifetimeSales(it) ?? 0) / Math.max(age, 1)).toFixed(1) : '—';
+  }
+
   function escapeHTML(value) {
     var entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
     return String(value).replace(/[&<>"']/g, function (c) { return entities[c]; });
@@ -1092,7 +1101,6 @@
   function badgeHTML(it, fb) {
     fb = fb || { price: 0 };
     var s30 = monthlySales(it);
-    var hist = it.historical_sold || 0;
     var price = it.price || it.price_min || fb.price || 0;
     var age = it.age_days;
     // janela real do sold_30_days: anúncio de 5 dias vendeu os 30d dele
@@ -1100,7 +1108,7 @@
     var win = age != null ? Math.min(30, Math.max(age, 1)) : 30;
     var vel30 = s30 == null ? '—' : (s30 / win).toFixed(1);
     var velLbl = win < 30 ? '/d (' + win + 'd)' : '/d (30d)';
-    var velLife = age ? (hist / Math.max(age, 1)).toFixed(1) : '—';
+    var velLife = lifetimeVelocity(it);
     var rev30 = s30 == null ? null : s30 * price;
     var gross = grossAfterShopee(price);
     var cmv = cmvTeto(price);
@@ -1228,8 +1236,7 @@
       if (it) {
         if (s.sold_30_days != null) it.snapshot_sold_30_days = s.sold_30_days;
         if (it.stock == null && s.stock != null) it.stock = s.stock;
-        if (it.historical_sold == null && s.historical_sold != null)
-          it.historical_sold = s.historical_sold;
+        if (s.historical_sold != null) it.snapshot_historical_sold = s.historical_sold;
       }
       var drawer = document.getElementById('ssp-drawer');
       if (!drawer || drawer.dataset.itemid !== itemid || currentPdpItemId() !== itemid) return;
@@ -1249,9 +1256,8 @@
         var win2 = age2 != null ? Math.min(30, Math.max(age2, 1)) : 30;
         vel.textContent = (s30 / win2).toFixed(1);
       }
-      if (vlf && it && it.age_days && s.historical_sold) {
-        vlf.textContent =
-          (s.historical_sold / Math.max(it.age_days, 1)).toFixed(1);
+      if (vlf && it && lifetimeSales(it) != null) {
+        vlf.textContent = lifetimeVelocity(it);
       }
       return;
     }
@@ -1315,7 +1321,8 @@
     // só reconstrói se mudou (evita flicker/jank a cada repaint)
     var key = itemid + ':' + ((it.models || []).length) + ':' +
               ((ratings.get(itemid) || []).length) + ':' +
-              (trackerOn ? '1' : '0') + ':' + (isTracked(itemid) ? 't' : '');
+              (trackerOn ? '1' : '0') + ':' + (isTracked(itemid) ? 't' : '') + ':' +
+              (it.historical_sold ?? '');
     if (drawer && drawer.dataset.key === key) return;
 
     if (!drawer) {
@@ -1560,9 +1567,8 @@
     // traz (sold_30d, stock, idade) chegam async via SSP_ITEM_STATS
     var age = it.age_days;
     var win = age != null ? Math.min(30, Math.max(age, 1)) : 30;
-    var hist = it.historical_sold || 0;
     var vel30 = sold != null ? (sold / win).toFixed(1) : null;
-    var velLife = age ? (hist / Math.max(age, 1)).toFixed(1) : null;
+    var velLife = lifetimeVelocity(it);
     var econ = price
       ? '<div class="ssp-grid">' +
         '<span>Sobras/un: <b class="ssp-profit">' + brl(liq) + '</b></span>' +
@@ -1574,7 +1580,7 @@
         '<span>📦 <b id="ssp-pd-stock">' +
           (it.stock != null ? n(it.stock) : '—') + '</b> un.</span>' +
         '<span>⚡ <b id="ssp-pd-vel">' + escapeHTML(vel30 || '—') + '</b>/d (' +
-          win + 'd) vs <b id="ssp-pd-vlife">' + (velLife || '—') +
+          win + 'd) vs <b id="ssp-pd-vlife">' + velLife +
           '</b>/d</span>' +
         '<span>Vol. 30d: <b id="ssp-pd-vol">' +
           (sold != null ? escapeHTML(n(sold)) : '—') + '</b></span>' +
@@ -1692,7 +1698,7 @@
     var rows = Array.from(items.values()).map(function (it) {
       var rating = (it.item_rating && it.item_rating.rating_star) || '';
       return [it.itemid, it.shopid, '"' + String(it.name || '').replace(/"/g, '""') + '"',
-        it.price || it.price_min || '', monthlySales(it) ?? '', it.historical_sold || '',
+        it.price || it.price_min || '', monthlySales(it) ?? '', lifetimeSales(it) || '',
         it.stock != null ? it.stock : '', it.created_date || '', it.age_days != null ? it.age_days : '',
         rating, isTracked(it.itemid || it.item_id) ? 1 : 0].join(';');
     }).join('\n');
