@@ -10,7 +10,7 @@ const dashboardSweep = dashboard.split('// ---------- varredura: ritual diário 
   .split('// ---------- UI ----------')[0];
 const first = 'https://shopee.com.br/product/1/10';
 const second = 'https://shopee.com.br/product/1/20';
-const shopSearch = (keyword) => 'https://shopee.com.br/shop/1/search?keyword=' + keyword;
+const shopListing = (shopId) => 'https://shopee.com.br/shop/' + shopId + '/search?sortBy=sales';
 const dashboardUrl = 'https://danielsiqueiradev.github.io/ShopeeSniper_Pro/apps/dashboard/index.html';
 
 function storage() {
@@ -161,14 +161,15 @@ test('dashboard queue status cannot mark items as saved; only the database date-
   assert.equal(ctx.sweepSaved.size, 0);
 });
 
-test('monthly sweep visits only shop keyword search pages, one per alarm, with a limit of 20', async () => {
+test('monthly sweep visits only sales-sorted shop listings, one per alarm, with a limit of 20', async () => {
   const browser = fakeBrowser();
   browser.worker();
-  const searches = Array.from({ length: 21 }, (_, i) => shopSearch('item' + i));
+  const searches = Array.from({ length: 21 }, (_, i) => shopListing(i + 1));
   const result = await browser.message({
     type: 'SSP_SWEEP_SEARCH',
-    urls: [first, 'https://shopee.com.br/search?keyword=x', shopSearch(''),
-      'https://shopee.com.br/shop/wrong/search?keyword=x', 'https://example.com/shop/1/search?keyword=x',
+    urls: [first, 'https://shopee.com.br/search?keyword=x', 'https://shopee.com.br/shop/1/search?keyword=x',
+      shopListing('wrong'), 'https://example.com/shop/1/search?sortBy=sales',
+      searches[0] + '&keyword=x',
       searches[0], ...searches]
   });
   assert.deepEqual(Array.from(result.urls), searches.slice(0, 20));
@@ -181,7 +182,7 @@ test('monthly sweep visits only shop keyword search pages, one per alarm, with a
 test('monthly diagnostics isolate each tab visit and do not change sweep timing', async () => {
   const browser = fakeBrowser();
   browser.worker();
-  const one = shopSearch('taba'), two = shopSearch('donut');
+  const one = shopListing(1), two = shopListing(2);
   await browser.message({
     type: 'SSP_SWEEP_SEARCH', urls: [one, two], targets: { [one]: ['10', '20', '30', '40'], [two]: ['10'] }
   });
@@ -205,10 +206,27 @@ test('monthly diagnostics isolate each tab visit and do not change sweep timing'
   });
 });
 
+test('the worker saves an empty listing and does not let an empty reply override results', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const firstShop = shopListing(1), secondShop = shopListing(2);
+  const targets = { [firstShop]: ['10'], [secondShop]: ['20'] };
+  await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [firstShop, secondShop], targets });
+  const route = '/api/v4/shop/search_items';
+  await browser.observe({ route, listingResult: 'empty' });
+  let status = await browser.tick();
+  assert.equal(status.report.results[firstShop].listingResult, 'empty');
+  assert.deepEqual(status.report.results[firstShop].routes, [route]);
+  await browser.observe({ route, listingResult: 'items' });
+  await browser.observe({ route, listingResult: 'empty' });
+  status = await browser.tick();
+  assert.equal(status.report.results[secondShop].listingResult, 'items');
+});
+
 test('only the deployed dashboard can read saved monthly diagnostics', async () => {
   const browser = fakeBrowser();
   browser.worker();
-  const search = shopSearch('taba');
+  const search = shopListing(1);
   await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [search], targets: { [search]: ['10'] } });
   await browser.observe({ items: [{ id: '10', sold: 7 }] });
   const report = (await browser.tick()).report;
@@ -224,7 +242,7 @@ test('only the deployed dashboard can read saved monthly diagnostics', async () 
 test('a start request cannot report another active sweep as success', async () => {
   const browser = fakeBrowser();
   browser.worker();
-  const search = shopSearch('taba');
+  const search = shopListing(1);
   await browser.message({ type: 'SSP_SWEEP', urls: [first] });
   const blockedSearch = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [search] });
   assert.equal(blockedSearch.ok, false);
@@ -244,7 +262,7 @@ test('a start request cannot report another active sweep as success', async () =
 test('monthly sweep rotates past the cap without requiring any sales to be saved', async () => {
   const browser = fakeBrowser();
   browser.worker();
-  const urls = Array.from({ length: 21 }, (_, i) => shopSearch('item' + i));
+  const urls = Array.from({ length: 21 }, (_, i) => shopListing(i + 1));
   const firstRun = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls });
   assert.deepEqual(Array.from(firstRun.urls), urls.slice(0, 20));
   for (let i = 0; i < 20; i++) await browser.tick();
@@ -260,7 +278,7 @@ test('monthly sweep rotates past the cap without requiring any sales to be saved
 test('retrying more than 20 searches preserves history for the searches left out of the batch', async () => {
   const browser = fakeBrowser();
   browser.worker();
-  const urls = Array.from({ length: 41 }, (_, i) => shopSearch('item' + (i + 1)));
+  const urls = Array.from({ length: 41 }, (_, i) => shopListing(i + 1));
   const selection = urls.slice(0, 40);
   async function run(searches) {
     const result = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: searches });
@@ -275,11 +293,11 @@ test('retrying more than 20 searches preserves history for the searches left out
   assert.deepEqual(await run(selection), urls.slice(20, 40));
 });
 
-test('dashboard groups tracked keywords per shop and reports measured monthly coverage from snapshots', async () => {
+test('dashboard groups tracked items per shop and reports measured monthly coverage from snapshots', async () => {
   const state = {
     trk: [
       { item_id: 10, shop_id: 1, name: '  Squishy Taba  ' }, { item_id: 20, shop_id: '1', name: 'SQUISHY TABA' },
-      { item_id: 30 }, { item_id: 40, shop_id: 1, name: 'Já medido' }, { item_id: 50 },
+      { item_id: 30 }, { item_id: 40, shop_id: 1, name: 'Já medido' }, { item_id: 50, shop_id: 1 },
       { item_id: 60, shop_id: 2, name: 'Squishy Taba' }, { item_id: 70, name: 'Sem loja' }
     ],
     prods: { 30: { shop_id: 1, name: 'Açúcar & Mel Orgânico 500g' } }, sel: {}
@@ -288,7 +306,7 @@ test('dashboard groups tracked keywords per shop and reports measured monthly co
   const reportField = {};
   const sent = [];
   let busy = false;
-  const search = shopSearch('squishy%20taba');
+  const search = shopListing(1);
   const ctx = {
     state, setInterval: () => {},
     $: (selector) => selector === '#sweep-report-text' ? reportField : progress, renderTracked: () => {},
@@ -308,7 +326,7 @@ test('dashboard groups tracked keywords per shop and reports measured monthly co
   };
   runInNewContext(dashboardSweep, ctx);
   await ctx.refreshSweepStatus();
-  assert.match(progress.textContent, /1 buscas na fila/);
+  assert.match(progress.textContent, /1 loja na fila/);
   assert.match(progress.textContent, /1\/7 com vendas 30d hoje/);
   assert.match(reportField.value, /10 .*apareceu com vendas 30d/);
   assert.match(reportField.value, /20 .*apareceu sem vendas 30d \(só acumulado\)/);
@@ -319,10 +337,14 @@ test('dashboard groups tracked keywords per shop and reports measured monthly co
     targets: { [search]: ['50'] },
     results: { [search]: { listening: true, seen: {}, errors: [], httpErrors: [403], routes: [] } }
   }), /50: não confirmado · erro HTTP 403/);
-  assert.deepEqual(Array.from(ctx.sweepSearchUrls()), [
-    search, shopSearch('a%C3%A7%C3%BAcar%20%26%20mel%20org%C3%A2nico'),
-    'https://shopee.com.br/shop/2/search?keyword=squishy%20taba'
-  ]);
+  assert.match(ctx.sweepReportText({
+    targets: { [search]: ['50'] },
+    results: { [search]: { listening: true, seen: {}, errors: [], listingResult: 'empty',
+      routes: ['/api/v4/shop/search_items'] } }
+  }), /50: busca vazia\nAPIs: \/api\/v4\/shop\/search_items/);
+  const allTargets = {};
+  assert.deepEqual(Array.from(ctx.sweepSearchUrls(allTargets)), [search, shopListing(2)]);
+  assert.deepEqual(Array.from(allTargets[search]), ['10', '20', '30', '50']);
   state.sel = { 20: true };
   const targets = {};
   await ctx.sweepStart(ctx.sweepSearchUrls(targets), true, targets);

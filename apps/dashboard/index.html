@@ -168,7 +168,7 @@
       <span class="muted">|</span>
       <button class="tab" id="f-sweep">🔁 Varrir <span id="sweep-n">0</span></button>
       <button class="tab" id="f-sweep-all">🔁 Todos</button>
-      <button class="tab" id="f-sweep-sales" title="Busca passiva na loja dos itens selecionados ou sem vendas 30d hoje (até 20 buscas)">🔎 Vendas 30d</button>
+      <button class="tab" id="f-sweep-sales" title="Abre até 20 vitrines das lojas dos itens selecionados ou sem vendas 30d hoje">🔎 Vendas 30d</button>
       <span class="muted" id="sweep-prog"></span>
     </div>
     <details id="sweep-report" hidden>
@@ -1583,7 +1583,10 @@
       lines.push(url);
       report.targets[url].forEach(function (id) {
         var status = statuses[page.seen[id] || 0];
-        if (!page.seen[id] && (!page.listening || errors.length)) status = 'não confirmado';
+        if (!page.seen[id]) {
+          if (!page.listening || errors.length) status = 'não confirmado';
+          else if (page.listingResult === 'empty') status = 'busca vazia';
+        }
         lines.push(id + (names.get(id) ? ' — ' + names.get(id) : '') + ': ' + [status].concat(errors).join(' · '));
       });
       if (!page.listening) lines.push('Sem diagnóstico recebido da aba de busca.');
@@ -1618,7 +1621,7 @@
     var pdps = sweepQueued.size - searches;
     $('#sweep-prog').textContent = [
       sweepError,
-      searches ? searches + ' buscas na fila' : '',
+      searches ? searches + (searches === 1 ? ' loja na fila' : ' lojas na fila') : '',
       pdps ? pdps + ' PDPs na fila' : '',
       saved ? sweepSaved.size + ' snapshots salvos hoje' : 'não foi possível verificar os snapshots',
       saved ? sweepMonthly.size + '/' + ids.length + ' com vendas 30d hoje' : ''
@@ -1652,28 +1655,22 @@
       if (selected.size ? !selected.has(id) : sweepMonthly.has(id)) return;
       var product = state.prods[id] || {};
       var shopId = String(t.shop_id || product.shop_id || '');
-      var name = t.name || product.name || '';
-      var keyword = name.normalize('NFKC').trim().toLowerCase().split(/\s+/).slice(0, 4).join(' ');
-      if (!/^[1-9]\d*$/.test(shopId) || !keyword) return;
-      if (!shops.has(shopId)) shops.set(shopId, new Map());
-      var keywords = shops.get(shopId);
-      if (!keywords.has(keyword)) keywords.set(keyword, []);
-      keywords.get(keyword).push(id);
+      if (!/^[1-9]\d*$/.test(shopId)) return;
+      if (!shops.has(shopId)) shops.set(shopId, []);
+      shops.get(shopId).push(id);
     });
     var urls = [];
-    shops.forEach(function (keywords, shopId) {
-      keywords.forEach(function (ids, keyword) {
-        var url = 'https://shopee.com.br/shop/' + shopId + '/search?keyword=' + encodeURIComponent(keyword);
-        urls.push(url);
-        if (targets) targets[url] = ids;
-      });
+    shops.forEach(function (ids, shopId) {
+      var url = 'https://shopee.com.br/shop/' + shopId + '/search?sortBy=sales';
+      urls.push(url);
+      if (targets) targets[url] = ids;
     });
     return urls;
   }
   async function sweepStart(urls, search, targets) {
     if (sweepTimer || sweepStarting) { $('#sweep-prog').textContent = 'já varrendo…'; return; }
     if (!urls.length) {
-      $('#sweep-prog').textContent = search ? 'nenhum item com nome e loja para buscar' : 'nada selecionado';
+      $('#sweep-prog').textContent = search ? 'nenhum item com loja para varrer' : 'nada selecionado';
       return;
     }
     sweepStarting = true;
