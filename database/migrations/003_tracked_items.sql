@@ -21,6 +21,11 @@ ALTER TABLE tracked_items ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS read_all ON tracked_items;
 CREATE POLICY read_all ON tracked_items FOR SELECT USING (true);
 
-DROP POLICY IF EXISTS write_all ON tracked_items;
-CREATE POLICY write_all ON tracked_items FOR ALL
-    USING (true) WITH CHECK (true);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_policy
+                   WHERE polrelid = 'tracked_items'::regclass AND polname = 'write_all') THEN
+        CREATE POLICY write_all ON tracked_items FOR ALL
+            USING (true) WITH CHECK (true);
+    END IF;
+END $$;
