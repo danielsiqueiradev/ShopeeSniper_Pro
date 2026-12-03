@@ -14,7 +14,7 @@ const product = (id) => 'https://fixture.invalid/product/1/' + id;
 function fixture(paused = false, href = product(2), scripts = []) {
   let receive, reply, drawer, csv, flush;
   const messages = [], initial = [], posted = [], fields = new Map(), scrolls = [], intervals = new Map();
-  const links = [{ href: product(2), innerText: '10mil+ Vendidos' }];
+  const links = [{ href: product(2), innerText: '10mil+ Vendidos' }], pdpSold = [];
   const location = new URL(href);
   const bar = { querySelector: () => ({}) };
   const ctx = {
@@ -30,7 +30,8 @@ function fixture(paused = false, href = product(2), scripts = []) {
       documentElement: { scrollHeight: 1000 },
       body: { innerText: '', appendChild: (node) => { drawer = node; } },
       getElementById: (id) => id === 'ssp-drawer' ? drawer : id === 'ssp-topbar' ? bar : null,
-      querySelectorAll: (selector) => selector.startsWith('a[') ? links : selector === 'script' ? scripts : [],
+      querySelectorAll: (selector) => selector.startsWith('a[') ? links : selector === 'script' ? scripts :
+        selector === 'div, span, button, section' ? pdpSold : [],
       createElement: (tag) => tag === 'a' ? { click() {} } : {
         dataset: {},
         querySelector: (selector) => fields.get(selector) || {},
@@ -55,7 +56,7 @@ function fixture(paused = false, href = product(2), scripts = []) {
   initial.push(...messages);
   messages.length = 0;
   return {
-    ...ctx.state, location, messages, initial, posted, reply, fields, links, bar, flush, scrolls, intervals,
+    ...ctx.state, location, messages, initial, posted, reply, fields, links, bar, flush, scrolls, intervals, pdpSold,
     receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
     observe: (payload, error, httpError) => receive({ source: ctx.window,
       data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test?ignored=1', payload, error, httpError } }),
@@ -271,4 +272,29 @@ test('PDP renders measured zero in volume, revenue and pace instead of the older
   for (const field of Object.keys(expected)) {
     assert.ok(browser.drawer().innerHTML.includes('id="ssp-pd-' + field + '">—</b>'));
   }
+});
+
+test('a PDP snapshot is display-only and does not block a late current sales observation', () => {
+  const browser = fixture(false, product(2) + '#ssp-sweep');
+  browser.fields.set('#ssp-pd-vlife', { textContent: '—' });
+  browser.receive({ data: { item: { itemid: 2, price: 20, age_days: 10 } } });
+  browser.maybeRenderDrawer();
+  assert.ok(browser.messages.some((msg) => msg.type === 'SSP_ITEM_STATS' && msg.itemid === '2'));
+  const snapshot = { type: 'SSP_ITEM_STATS_RESULT', itemid: '2', stats: { historical_sold: 40 } };
+  browser.reply(snapshot);
+  assert.equal(browser.fields.get('#ssp-pd-vlife').textContent, '4.0');
+
+  browser.flush();
+  const batches = () => browser.messages.filter((msg) => msg.type === 'SSP_INGEST_ITEMS');
+  assert.equal(batches().length, 1);
+  assert.equal(batches()[0].items[0].historical_sold, undefined);
+
+  browser.pdpSold.push({ innerText: '50 Vendidos' });
+  browser.maybeRenderDrawer();
+  browser.flush();
+  assert.equal(batches().length, 2);
+  assert.equal(batches()[1].items[0].historical_sold, 50);
+  assert.match(browser.drawer().innerHTML, /id="ssp-pd-vlife">5\.0<\/b>/);
+  browser.reply(snapshot);
+  assert.equal(browser.fields.get('#ssp-pd-vlife').textContent, '5.0');
 });
