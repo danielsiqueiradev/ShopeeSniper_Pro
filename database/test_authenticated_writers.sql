@@ -2,6 +2,10 @@
 \set ON_ERROR_STOP on
 BEGIN;
 
+\ir migrations/003_tracked_items.sql
+\ir migrations/007_item_costs.sql
+\ir migrations/012_bot_reports.sql
+
 INSERT INTO auth.users (id, email)
 SELECT md5(name)::uuid, name || '@example.com'
 FROM unnest(ARRAY['liz','hunter','trader','forge','herald','extension','unmapped']) name;

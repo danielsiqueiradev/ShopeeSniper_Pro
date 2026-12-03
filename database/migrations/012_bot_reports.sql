@@ -30,6 +30,12 @@ CREATE INDEX IF NOT EXISTS idx_bot_reports_tipo ON bot_reports(tipo, dia DESC);
 
 ALTER TABLE bot_reports ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS read_all   ON bot_reports;
-DROP POLICY IF EXISTS insert_all ON bot_reports;
 CREATE POLICY read_all   ON bot_reports FOR SELECT USING (true);
-CREATE POLICY insert_all ON bot_reports FOR INSERT WITH CHECK (true);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_policy
+                   WHERE polrelid = 'bot_reports'::regclass AND polname = 'insert_all') THEN
+        CREATE POLICY insert_all ON bot_reports FOR INSERT WITH CHECK (true);
+    END IF;
+END $$;

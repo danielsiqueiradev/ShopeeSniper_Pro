@@ -26,6 +26,11 @@ ALTER TABLE item_costs ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS read_all ON item_costs;
 CREATE POLICY read_all ON item_costs FOR SELECT USING (true);
 
-DROP POLICY IF EXISTS write_all ON item_costs;
-CREATE POLICY write_all ON item_costs FOR ALL
-    USING (true) WITH CHECK (true);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_policy
+                   WHERE polrelid = 'item_costs'::regclass AND polname = 'write_all') THEN
+        CREATE POLICY write_all ON item_costs FOR ALL
+            USING (true) WITH CHECK (true);
+    END IF;
+END $$;
