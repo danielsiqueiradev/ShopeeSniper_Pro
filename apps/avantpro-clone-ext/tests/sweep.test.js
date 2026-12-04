@@ -390,11 +390,27 @@ test('explicit selection includes a previously tried shop without raising the 20
   const browser = fakeBrowser();
   browser.worker();
   const urls = [shopListing(400311012), ...Array.from({ length: 21 }, (_, i) => shopListing(i + 1))];
-  await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: urls.slice(0, 1) });
-  await browser.tick();
+  await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: urls.slice(0, 3) });
+  for (let i = 0; i < 3; i++) await browser.tick();
   const result = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls, prioritizeSelection: true });
-  assert.deepEqual(Array.from(result.urls), urls.slice(0, 20));
-  assert.deepEqual(browser.visits, [urls[0], urls[0]]);
+  assert.deepEqual(Array.from(result.urls), [...urls.slice(3), urls[0]]);
+  assert.deepEqual(browser.visits, urls.slice(0, 4));
+});
+
+test('a repeated explicit selection rotates all 25 previously tried shops', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const urls = Array.from({ length: 25 }, (_, i) => shopListing(i + 1));
+  async function run(prioritizeSelection) {
+    const result = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls, prioritizeSelection });
+    for (let i = 0; i < result.queued; i++) await browser.tick();
+    return Array.from(result.urls);
+  }
+
+  assert.deepEqual(await run(false), urls.slice(0, 20));
+  assert.deepEqual(await run(false), urls.slice(20));
+  assert.deepEqual(await run(true), urls.slice(0, 20));
+  assert.deepEqual(await run(true), [...urls.slice(20), ...urls.slice(0, 15)]);
 });
 
 test('retrying more than 20 searches preserves history for the searches left out of the batch', async () => {

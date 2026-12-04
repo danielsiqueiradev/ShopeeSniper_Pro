@@ -298,8 +298,8 @@ async function nextSweepSearchBatch(urls, prioritizeSelection) {
   const attempted = new Set(history?.day === day ? history.urls : []);
   const pending = urls.filter((url) => !attempted.has(url));
   const eligible = new Set(urls);
-  const ordered = prioritizeSelection ? urls
-    : pending.length ? pending : [...attempted].filter((url) => eligible.has(url));
+  const tried = [...attempted].filter((url) => eligible.has(url));
+  const ordered = prioritizeSelection ? pending.concat(tried) : pending.length ? pending : tried;
   const batch = ordered.slice(0, 20);
   batch.forEach((url) => {
     attempted.delete(url);
