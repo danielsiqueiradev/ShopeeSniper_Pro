@@ -252,6 +252,27 @@ test('only the deployed dashboard can read saved monthly diagnostics', async () 
     dashboardUrl.replace(/index\.html$/, '') + '?tab=tracked')).report, report);
 });
 
+test('the dashboard distinguishes an unreadable API response from no captured response', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const one = shopListing(1), two = shopListing(2);
+  await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [one, two] });
+  const route = '/api/v4/shop/search_items';
+  await browser.observe({ route, unreadable: true });
+  await browser.observe({ route, unreadable: true });
+  await browser.tick();
+  await browser.observe({ items: [] });
+  const { report } = await browser.tick();
+  assert.deepEqual(report.results[one].unreadableRoutes, [route]);
+  const ctx = { state: { trk: [] }, setInterval: () => {} };
+  runInNewContext(dashboardSweep, ctx);
+  const lines = ctx.sweepReportText(report).split('\n');
+  assert.deepEqual(lines.filter((line) => line.startsWith('APIs:')), [
+    'APIs: ' + route + ' (resposta ilegível)',
+    'APIs: nenhuma resposta capturada'
+  ]);
+});
+
 test('a start request cannot report another active sweep as success', async () => {
   const browser = fakeBrowser();
   browser.worker();

@@ -1590,7 +1590,11 @@
         lines.push(id + (names.get(id) ? ' — ' + names.get(id) : '') + ': ' + [status].concat(errors).join(' · '));
       });
       if (!page.listening) lines.push('Sem diagnóstico recebido da aba de busca.');
-      lines.push('APIs: ' + (page.routes.join(', ') || 'nenhuma resposta capturada'));
+      var unreadableRoutes = new Set(page.unreadableRoutes || []);
+      var routes = page.routes.map(function (route) {
+        return unreadableRoutes.has(route) ? route + ' (resposta ilegível)' : route;
+      });
+      lines.push('APIs: ' + (routes.join(', ') || 'nenhuma resposta capturada'));
       lines.push('');
     });
     return lines.join('\n').trim();

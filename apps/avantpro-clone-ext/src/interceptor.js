@@ -132,7 +132,7 @@
     if (lists?.length) return lists.some(function (items) { return items.length; }) ? 'items' : 'empty';
   }
 
-  function emit(route, payload, error, status, listingResult) {
+  function emit(route, payload, error, status, listingResult, unreadable) {
     try {
       if (payload) window.__SSP_SEEN = true;
       var event = {
@@ -142,6 +142,7 @@
         error: error,
         httpError: searchSweep && status >= 400 && status <= 599 ? status : undefined,
         listingResult: listingResult,
+        unreadable: unreadable,
         captured_at: Date.now() / 1000
       };
       if (sweepBacklog) {
@@ -168,11 +169,17 @@
     } catch (e) { /* payload não-JSON ou circular: ignora */ }
   }
 
-  function reportHttpFailure(route, status) {
-    if (searchSweep && status >= 400 && status <= 599) emit(route, null, undefined, status);
+  function reportUnreadableResponse(route, status) {
+    if (searchSweep) emit(route, null, undefined, status, undefined, true);
   }
 
   // ---------- fetch ----------
+  async function readFetchResponse(route, resp) {
+    try {
+      handleJson(route, await resp.clone().json(), resp.status);
+    } catch (e) { reportUnreadableResponse(route, resp.status); }
+  }
+
   var origFetch = window.fetch;
   window.fetch = function () {
     var args = arguments;
@@ -180,11 +187,7 @@
     var url = (typeof input === 'string') ? input : (input && (input.url || input.href));
     var route = typeof url === 'string' ? routeOf(url) : null;
     return origFetch.apply(this, args).then(function (resp) {
-      if (route) {
-        resp.clone().json()
-          .then(function (j) { handleJson(route, j, resp.status); })
-          .catch(function () { reportHttpFailure(route, resp.status); });
-      }
+      if (route) readFetchResponse(route, resp);
       return resp;
     });
   };
@@ -195,10 +198,19 @@
 
   function onXhrLoad() {
     if (!this.__ssp_route) return;
+    var route = this.__ssp_route;
     try {
-      var j = JSON.parse(this.responseText);
-      handleJson(this.__ssp_route, j, this.status);
-    } catch (e) { reportHttpFailure(this.__ssp_route, this.status); }
+      var json;
+      if (this.responseType === 'json') {
+        json = this.response;
+        if (json === null) return reportUnreadableResponse(route, this.status);
+      } else if (this.responseType === '' || this.responseType === 'text') {
+        json = JSON.parse(this.responseText);
+      } else {
+        return reportUnreadableResponse(route, this.status);
+      }
+      handleJson(route, json, this.status);
+    } catch (e) { reportUnreadableResponse(route, this.status); }
   }
 
   XMLHttpRequest.prototype.open = function (method, url) {

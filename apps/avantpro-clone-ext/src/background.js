@@ -224,8 +224,13 @@ async function recordSweepObservation(msg, sender) {
     const level = sales.sold_30_days != null ? 3 : sales.historical_sold != null ? 2 : 1;
     seen[id] = Math.max(seen[id], level);
   }
-  if (typeof msg.route === 'string' && /^\/api\/[\w/.-]{1,150}$/.test(msg.route) &&
-      !routes.includes(msg.route)) routes.push(msg.route);
+  if (typeof msg.route === 'string' && /^\/api\/[\w/.-]{1,150}$/.test(msg.route)) {
+    if (!routes.includes(msg.route)) routes.push(msg.route);
+    if (msg.unreadable === true) {
+      const unreadableRoutes = active.observations.unreadableRoutes ||= [];
+      if (!unreadableRoutes.includes(msg.route)) unreadableRoutes.push(msg.route);
+    }
+  }
   if (Number.isSafeInteger(msg.error) && msg.error > 0 && !errors.includes(msg.error)) errors.push(msg.error);
   if (Number.isSafeInteger(msg.httpError) && msg.httpError >= 400 && msg.httpError <= 599) {
     const httpErrors = active.observations.httpErrors ||= [];

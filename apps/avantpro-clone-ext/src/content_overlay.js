@@ -297,7 +297,7 @@
         var route = d.route.match(/\/api\/[^?#]*/);
         safeSend({
           type: 'SSP_SWEEP_OBSERVED', route: route && route[0], error: d.error, httpError: d.httpError,
-          listingResult: d.listingResult,
+          listingResult: d.listingResult, unreadable: d.unreadable,
           items: payload ? extractItems(payload).map(sweepObservationItem) : []
         });
       }

@@ -13,6 +13,7 @@ function fixture(hash, status = 200) {
   let receive;
   class XMLHttpRequest {
     listeners = new Set();
+    responseType = '';
     open() {}
     addEventListener(type, fn) {
       assert.equal(type, 'load');
@@ -140,4 +141,63 @@ test('a sweep records a listing route even when its item array is empty', () => 
   assert.equal(browser.messages[0].payload, null);
   assert.deepEqual(browser.messages.map(({ listingResult }) => listingResult),
     ['empty', 'items', undefined, undefined, undefined, undefined]);
+});
+
+test('a sweep reads populated, empty and failed JSON-mode XHRs without touching responseText', () => {
+  const browser = fixture('#ssp-sweep');
+  const route = '/api/v4/shop/search_items';
+  const xhr = new browser.XMLHttpRequest();
+  xhr.responseType = 'json';
+  Object.defineProperty(xhr, 'responseText', { get() { throw Error('InvalidStateError'); } });
+  for (const [status, body] of [
+    [200, { data: { items: [{ itemid: 10, sold_30_days: 0 }] } }],
+    [200, { data: { items: [] } }],
+    [403, { error: 90309999 }]
+  ]) {
+    xhr.open('GET', route);
+    xhr.status = status;
+    xhr.response = body;
+    xhr.send();
+  }
+  assert.deepEqual(browser.messages.map(({ listingResult, error, httpError, unreadable }) =>
+    [listingResult, error, httpError, unreadable]), [
+    ['items', NaN, undefined, undefined], ['empty', NaN, undefined, undefined],
+    [undefined, 90309999, 403, undefined]
+  ]);
+  assert.equal(browser.messages[0].payload.data.items[0].sold_30_days, 0);
+  assert.equal(browser.messages[1].payload, null);
+});
+
+test('a sweep reports unreadable API XHRs without ingesting or losing HTTP errors', () => {
+  const browser = fixture('#ssp-sweep');
+  const route = '/api/v4/shop/search_items';
+  const xhr = new browser.XMLHttpRequest();
+  for (const [responseType, status, url] of [
+    ['json', 200, route], ['json', 503, route], ['text', 200, route],
+    ['blob', 200, route], ['arraybuffer', 200, route], ['json', 200, page]
+  ]) {
+    xhr.open('GET', url);
+    Object.assign(xhr, { responseType, status, response: null, responseText: 'not JSON' });
+    xhr.send();
+  }
+  const expected = [undefined, 503, undefined, undefined, undefined].map((status) =>
+    [route, null, true, status]);
+  const diagnostics = () => browser.messages.map(({ route, payload, unreadable, httpError }) =>
+    [route, payload, unreadable, httpError]);
+  assert.deepEqual(diagnostics(), expected);
+  browser.ready();
+  assert.deepEqual(diagnostics(), [...expected, ...expected]);
+});
+
+test('a sweep reports an API fetch whose successful response is not JSON', async () => {
+  const browser = fixture('#ssp-sweep');
+  for (let i = 0; i < 4; i++) {
+    assert.equal(await browser.fetch(api), browser.responses[i]);
+  }
+  await new Promise(setImmediate);
+  const unreadable = browser.messages.filter((message) => message.unreadable === true);
+  assert.equal(unreadable.length, 1);
+  assert.equal(unreadable[0].route, '/api/v4/item/get');
+  assert.equal(unreadable[0].payload, null);
+  assert.equal(unreadable[0].httpError, undefined);
 });

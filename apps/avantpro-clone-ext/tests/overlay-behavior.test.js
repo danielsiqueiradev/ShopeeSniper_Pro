@@ -58,8 +58,8 @@ function fixture(paused = false, href = product(2), scripts = []) {
   return {
     ...ctx.state, location, messages, initial, posted, reply, fields, links, bar, flush, scrolls, intervals, pdpSold,
     receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
-    observe: (payload, error, httpError, listingResult) => receive({ source: ctx.window,
-      data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test?ignored=1', payload, error, httpError, listingResult } }),
+    observe: (payload, error, httpError, listingResult, unreadable) => receive({ source: ctx.window,
+      data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test?ignored=1', payload, error, httpError, listingResult, unreadable } }),
     drawer: () => drawer, csv: () => csv.text()
   };
 }
@@ -85,6 +85,16 @@ test('only a marked shop search reports DOM matches, API sales, and errors', () 
   browser.observe(null, 90309999);
   assert.equal(browser.messages.length, 4);
   assert.equal(fixture(false, shopSearch).posted.length, 0);
+});
+
+test('an unreadable response is forwarded as a sweep diagnostic without ingest', () => {
+  const browser = fixture(false, shopSearch + '#ssp-sweep');
+  browser.observe(null, undefined, undefined, undefined, true);
+  assert.equal(browser.messages.length, 1);
+  assert.equal(browser.messages[0].type, 'SSP_SWEEP_OBSERVED');
+  assert.equal(browser.messages[0].route, '/api/test');
+  assert.equal(browser.messages[0].unreadable, true);
+  assert.equal(browser.messages[0].items.length, 0);
 });
 
 test('structured monthly sales in the initial HTML are reported without any API response', () => {
