@@ -403,8 +403,19 @@ async function postBackend(body) {
 
 async function ingest(route, payload) {
   const c = await cfg();
+  let backendPayload = payload;
+  if (route === SEARCH_ITEMS_ROUTE) {
+    const data = payload?.data || payload;
+    if (Array.isArray(data?.items)) {
+      const normalized = { ...data, items: data.items.map((i) => searchCardItem(i, isPdpShape)).filter(Boolean) };
+      backendPayload = payload.data ? { ...payload, data: normalized } : normalized;
+    }
+  }
   // 1) backend FastAPI (normaliza + opcionalmente empurra pro Supabase)
-  await postBackend({ route, payload, captured_at: Date.now() / 1000 });
+  await postBackend({
+    route, payload: backendPayload,
+    captured_at: Date.now() / 1000
+  });
 
   // 2) Supabase direto (se configurado)
   if (c.supabaseUrl && c.supabaseKey) {
@@ -437,7 +448,14 @@ function soldFields(i) {
     hist = sold; sold = null;       // PDP sem campo explícito
   }
   // `sold` aqui já é garantidamente mensal — pode fundir com s30
-  return { sold_30_days: s30 != null ? s30 : sold, historical_sold: hist };
+  const exact = s30 != null ? s30 : sold;
+  const floor = i.sold_30_days_floor;
+  return {
+    sold_30_days: exact,
+    sold_30_days_floor: exact == null && Number.isInteger(floor) && floor >= 0 && floor <= 2147483647
+      ? floor : null,
+    historical_sold: hist
+  };
 }
 
 function extractForRpc(p, route) {
@@ -462,8 +480,7 @@ function extractForRpc(p, route) {
     image: i.image,
     price: i.price,
     stock: i.stock,
-    sold_30_days: soldFields(i).sold_30_days,
-    historical_sold: soldFields(i).historical_sold,
+    ...soldFields(i),
     rating_star: (i.item_rating || {}).rating_star,
     rating_count: (i.item_rating || {}).rating_count,
     models: i.models
@@ -489,8 +506,7 @@ function mapForRpc(i) {
     image: i.image,
     price: scalar(i.price || i.price_min, 0),
     stock: scalar(i.stock, 0),
-    sold_30_days: soldFields(i).sold_30_days,
-    historical_sold: soldFields(i).historical_sold,
+    ...soldFields(i),
     rating_star: scalar((i.item_rating || {}).rating_star || i.rating_star, 0),
     rating_count: scalar((i.item_rating || {}).rating_count || i.rating_count, 0),
     models: i.models

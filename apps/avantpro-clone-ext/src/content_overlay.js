@@ -334,12 +334,18 @@
             if (!Object.keys(item.searchSalesFields).length) return;
             var current = ingestQueue.get(id) || items.get(id);
             if (!(current?.sold_30_days == null && item.sold_30_days != null) &&
-                !(current?.historical_sold == null && item.historical_sold != null)) return;
+                !(current?.historical_sold == null && item.historical_sold != null) &&
+                !(current?.sold_30_days == null && current?.sold_30_days_floor == null &&
+                  item.sold_30_days_floor != null)) return;
             delete item.searchSalesFields;
-            queueItem(normItem(Object.assign({}, item, current, {
+            var recovered = normItem(Object.assign({}, item, current, {
               sold_30_days: current?.sold_30_days ?? item.sold_30_days,
+              sold_30_days_floor: current?.sold_30_days_floor ?? item.sold_30_days_floor,
               historical_sold: current?.historical_sold ?? item.historical_sold
-            })));
+            }));
+            if (recovered.sold_30_days != null || recovered.sold != null) delete recovered.sold_30_days_floor;
+            items.set(id, recovered);
+            queueItem(recovered);
           });
         }
       }
@@ -366,6 +372,7 @@
         }
       }
       var merged = items.get(String(id));
+      if (merged.sold_30_days != null || merged.sold != null) delete merged.sold_30_days_floor;
       // nome chegou agora e o item tá 📌 → propaga pro painel e pro
       // Supabase (itens trackados sem nome ficavam "item 58269...")
       if (merged.name && tracked[String(id)] &&
@@ -524,7 +531,7 @@
   function queueItem(it) {
     var id = it.itemid || it.item_id;
     if (!id) return;
-    var fp = [it.name, it.price, it.sold, it.sold_30_days,
+    var fp = [it.name, it.price, it.sold, it.sold_30_days, it.sold_30_days_floor,
               it.historical_sold, it.stock, it.ctime,
               (it.item_rating || {}).rating_star].join('|');
     if (sentFp[String(id)] === fp) return;

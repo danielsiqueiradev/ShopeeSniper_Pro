@@ -126,6 +126,36 @@ test('an early shop search card supplies monthly sales and reports only recogniz
   assert.equal(ingest.items[1].sold_30_days, undefined);
 });
 
+test('an early search floor survives an HTML reread and yields to a later exact count', () => {
+  const script = JSON.stringify({ data: { items: [{
+    itemid: 2, name: 'Produto sem vendas mensais no HTML inicial da página de busca'
+  }] } });
+  const browser = fixture(false, shopSearch + '#ssp-sweep', [{ textContent: script }]);
+  const observe = (text, diagnosticOnly, structured = {}) => browser.observe({ data: { items: [{
+    item_data: { itemid: 2, shopid: 1, ...structured },
+    item_card_displayed_asset: { sold_count: { text } }
+  }] } }, undefined, undefined, 'items', undefined,
+  { route: '/api/v4/search/search_items', diagnosticOnly });
+  const ingested = () => browser.messages.filter(({ type }) => type === 'SSP_INGEST_ITEMS').at(-1).items[0];
+
+  observe('1mil+ Vendido/Mês', true);
+  browser.intervals.get(10000)();
+  browser.flush();
+  assert.equal(ingested().sold_30_days_floor, 1000);
+  assert.equal(ingested().sold_30_days, undefined);
+  assert.equal(browser.messages[0].items[0].sold_30_days, undefined);
+
+  observe('224 Vendido/Mês', false);
+  browser.flush();
+  assert.equal(ingested().sold_30_days, 224);
+  assert.equal(ingested().sold_30_days_floor, undefined);
+
+  observe('1mil+ Vendido/Mês', false, { sold: 38, historical_sold: 4453 });
+  browser.flush();
+  assert.equal(ingested().sold_30_days, 38);
+  assert.equal(ingested().sold_30_days_floor, undefined);
+});
+
 test('structured monthly sales in the initial HTML are reported without any API response', () => {
   const script = JSON.stringify({ data: { items: [{
     itemid: 2, sold_30_days: 0, name: 'Produto com vendas de 30 dias no HTML inicial'

@@ -144,4 +144,10 @@ def sanitize_item(
         sold_30_days = sold
     item["historical_sold"] = historical_sold
     item["sold_30_days"] = sold_30_days
+    floor = item.get("sold_30_days_floor")
+    item["sold_30_days_floor"] = (
+        floor
+        if sold_30_days is None and type(floor) is int and 0 <= floor <= 2147483647
+        else None
+    )
     return item

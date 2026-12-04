@@ -68,6 +68,7 @@ async def ingest_payload(body: InterceptedPayload) -> IngestResult:
             "price": it.get("price"),
             "stock": it.get("stock"),
             "sold_30_days": it.get("sold_30_days"),
+            "sold_30_days_floor": it.get("sold_30_days_floor"),
             "historical_sold": it.get("historical_sold"),
             "rating_star": (it.get("item_rating") or {}).get("rating_star")
                            or it.get("rating_star"),
