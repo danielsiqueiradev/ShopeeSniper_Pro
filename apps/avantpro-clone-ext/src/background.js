@@ -291,14 +291,16 @@ function isSweepSearchUrl(value) {
     value === 'https://shopee.com.br' + url.pathname + '?sortBy=sales';
 }
 
-async function nextSweepSearchBatch(urls) {
+async function nextSweepSearchBatch(urls, prioritizeSelection) {
   const day = new Date(Date.now()).toISOString().slice(0, 10);
   const data = await chrome.storage.local.get(SWEEP_SEARCH_HISTORY_KEY);
   const history = data[SWEEP_SEARCH_HISTORY_KEY];
   const attempted = new Set(history?.day === day ? history.urls : []);
   const pending = urls.filter((url) => !attempted.has(url));
   const eligible = new Set(urls);
-  const batch = (pending.length ? pending : [...attempted].filter((url) => eligible.has(url))).slice(0, 20);
+  const ordered = prioritizeSelection ? urls
+    : pending.length ? pending : [...attempted].filter((url) => eligible.has(url));
+  const batch = ordered.slice(0, 20);
   batch.forEach((url) => {
     attempted.delete(url);
     attempted.add(url);
@@ -306,7 +308,7 @@ async function nextSweepSearchBatch(urls) {
   return { batch, history: { day, urls: [...attempted] } };
 }
 
-async function sweepStart(requested, search = false, targets) {
+async function sweepStart(requested, search = false, targets, prioritizeSelection = false) {
   const current = await sweepUrls();
   if (current.length) {
     await ensureSweepAlarm();
@@ -314,7 +316,7 @@ async function sweepStart(requested, search = false, targets) {
   }
   const urls = [...new Set(requested.filter(search ? isSweepSearchUrl : isSweepUrl))];
   if (!urls.length) return { urls };
-  const { batch, history } = search ? await nextSweepSearchBatch(urls) : { batch: urls };
+  const { batch, history } = search ? await nextSweepSearchBatch(urls, prioritizeSelection) : { batch: urls };
   await ensureSweepAlarm();
   const values = { [SWEEP_KEY]: batch };
   if (history) {
@@ -356,7 +358,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'SSP_SWEEP' && Array.isArray(msg.urls)) {
     work = () => sweepStart(msg.urls);
   } else if (msg.type === 'SSP_SWEEP_SEARCH' && Array.isArray(msg.urls)) {
-    work = () => sweepStart(msg.urls, true, msg.targets);
+    work = () => sweepStart(msg.urls, true, msg.targets, msg.prioritizeSelection === true);
   } else if (msg.type === 'SSP_SWEEP_STATUS') {
     work = async () => ({
       urls: await sweepUrls(),
@@ -380,6 +382,11 @@ function restoreSweepAlarm() {
 }
 
 chrome.runtime.onStartup.addListener(restoreSweepAlarm);
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === 'install' || reason === 'update') {
+    withSweep(() => chrome.storage.local.remove(SWEEP_SEARCH_HISTORY_KEY)).catch(logSweepError);
+  }
+});
 restoreSweepAlarm();
 
 // backend FastAPI é opcional (Supabase direto basta). Quando offline,

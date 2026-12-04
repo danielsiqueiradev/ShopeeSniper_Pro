@@ -26,7 +26,7 @@ function storage() {
 
 function fakeBrowser() {
   const local = storage();
-  let session = storage(), alarm, onAlarm, onMessage, onInternal;
+  let session = storage(), alarm, onAlarm, onMessage, onInternal, onInstalled;
   let now = 0, nextTabId = 1;
   const tabs = new Map(), visits = [], reloads = [];
   const listen = (capture = () => {}) => ({ addListener: capture });
@@ -47,6 +47,7 @@ function fakeBrowser() {
         storage: { local, session },
         runtime: {
           onMessage: listen((fn) => { onInternal = fn; }), onStartup: listen(),
+          onInstalled: listen((fn) => { onInstalled = fn; }),
           onMessageExternal: listen((fn) => { onMessage = fn; })
         },
         alarms: {
@@ -91,7 +92,8 @@ function fakeBrowser() {
     if (alarm) onAlarm(alarm);
     return status();
   }
-  return { worker, message, status, tick, observe, internal, visits, reloads, tabs, hasAlarm: () => Boolean(alarm) };
+  return { worker, message, status, tick, observe, internal, visits, reloads, tabs,
+    installed: (reason) => onInstalled({ reason }), hasAlarm: () => Boolean(alarm) };
 }
 
 test('an accepted queue survives worker and browser restarts without skipping the interrupted PDP', async () => {
@@ -370,6 +372,31 @@ test('monthly sweep rotates past the cap without requiring any sales to be saved
   assert.deepEqual(Array.from(thirdRun.urls), urls.slice(0, 20));
 });
 
+test('extension install and update reset monthly rotation without clearing the active queue', async () => {
+  for (const reason of ['install', 'update']) {
+    const browser = fakeBrowser();
+    browser.worker();
+    const urls = [shopListing(1), shopListing(2)];
+    await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: urls.slice(0, 1) });
+    browser.installed(reason);
+    assert.equal((await browser.status()).queued, 1);
+    await browser.tick();
+    const result = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls });
+    assert.deepEqual(Array.from(result.urls), urls);
+  }
+});
+
+test('explicit selection includes a previously tried shop without raising the 20-shop cap', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const urls = [shopListing(400311012), ...Array.from({ length: 21 }, (_, i) => shopListing(i + 1))];
+  await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: urls.slice(0, 1) });
+  await browser.tick();
+  const result = await browser.message({ type: 'SSP_SWEEP_SEARCH', urls, prioritizeSelection: true });
+  assert.deepEqual(Array.from(result.urls), urls.slice(0, 20));
+  assert.deepEqual(browser.visits, [urls[0], urls[0]]);
+});
+
 test('retrying more than 20 searches preserves history for the searches left out of the batch', async () => {
   const browser = fakeBrowser();
   browser.worker();
@@ -446,7 +473,48 @@ test('dashboard groups tracked items per shop and reports measured monthly cover
   const start = sent.find((msg) => msg.type === 'SSP_SWEEP_SEARCH');
   assert.deepEqual(Array.from(start.urls), [search]);
   assert.deepEqual(Array.from(start.targets[search]), ['20']);
+  assert.equal(start.prioritizeSelection, true);
   busy = true;
   await ctx.sweepStart(ctx.sweepSearchUrls(), true);
   assert.match(progress.textContent, /já há uma varredura em andamento/);
+});
+
+test('dashboard skips stored monthly floors and retries the old select only for a missing column', async () => {
+  const state = {
+    trk: [{ item_id: 1, shop_id: 1 }, { item_id: 2, shop_id: 2 }],
+    prods: {}, sel: {}
+  };
+  const progress = {};
+  const queries = [];
+  let errorCode;
+  const ctx = {
+    state, setInterval: () => {}, $: () => progress, renderTracked: () => {},
+    sbIn: async (query) => {
+      queries.push(query);
+      if (query.endsWith(',sold_30_days_floor')) {
+        if (errorCode) throw Object.assign(new Error('fixture'), { code: errorCode });
+        return [{ item_id: 1, sold_30_days: null, sold_30_days_floor: 1000 }];
+      }
+      return [{ item_id: 2, sold_30_days: 0 }];
+    }
+  };
+  runInNewContext(dashboardSweep, ctx);
+  await ctx.refreshSweepStatus();
+  assert.deepEqual(Array.from(ctx.sweepSearchUrls()), [shopListing(2)]);
+  assert.match(progress.textContent, /1\/2 com vendas 30d hoje \(exatas ou piso\)/);
+  assert.equal(queries.length, 1);
+  state.sel = { 1: true };
+  assert.deepEqual(Array.from(ctx.sweepSearchUrls()), [shopListing(1)]);
+  state.sel = {};
+
+  errorCode = '42703';
+  await ctx.refreshSweepStatus();
+  assert.equal(queries.length, 3);
+  assert.match(queries[2], /select=item_id,sold_30_days$/);
+  assert.deepEqual(Array.from(ctx.sweepSearchUrls()), [shopListing(1)]);
+
+  errorCode = '42501';
+  await ctx.refreshSweepStatus();
+  assert.equal(queries.length, 4);
+  assert.match(progress.textContent, /não foi possível verificar os snapshots/);
 });

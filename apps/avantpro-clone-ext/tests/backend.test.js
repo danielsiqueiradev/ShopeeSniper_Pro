@@ -22,7 +22,7 @@ test('the backend request sends a key only when configured in extension storage'
           )
         }
       },
-      runtime: { onMessage: event, onMessageExternal: event, onStartup: event },
+      runtime: { onMessage: event, onMessageExternal: event, onStartup: event, onInstalled: event },
       alarms: { onAlarm: event }
     },
     fetch: async (url, opts) => { requests.push({ url, ...opts }); }

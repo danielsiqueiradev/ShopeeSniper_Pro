@@ -323,7 +323,7 @@
                         Object.assign({ headers: h }, opts));
     if (!r.ok) {
       var error = new Error('HTTP ' + r.status + ' em ' + path.split('?')[0]);
-      if (r.status === 404) {
+      if (r.status === 400 || r.status === 404) {
         var detail = await r.json().catch(function () { return null; });
         error.code = detail && detail.code;
       }
@@ -1608,10 +1608,15 @@
   async function refreshSweepStatus() {
     var request = ++sweepRefresh;
     var ids = state.trk.map(function (t) { return t.item_id; });
+    // 'today' é interpretado como date pelo Postgres, no fuso do banco.
+    var snapshots = '/product_daily_snapshots?item_id=in.(IN_LIST)&snapshot_date=eq.today&select=item_id,sold_30_days';
     var results = await Promise.all([
-      // 'today' é interpretado como date pelo Postgres, no fuso do banco.
-      sbIn('/product_daily_snapshots?item_id=in.(IN_LIST)&snapshot_date=eq.today&select=item_id,sold_30_days',
-           ids).catch(function () { return null; }),
+      sbIn(snapshots + ',sold_30_days_floor', ids).catch(function (error) {
+        if (error.code === '42703' || error.code === 'PGRST204') {
+          return sbIn(snapshots, ids);
+        }
+        return null;
+      }).catch(function () { return null; }),
       sweepMessage({ type: 'SSP_SWEEP_STATUS' })
     ]);
     if (request !== sweepRefresh) return;
@@ -1622,7 +1627,7 @@
     var changed = !sameSet(nextSaved, sweepSaved) || !sameSet(nextQueued, sweepQueued);
     sweepSaved = nextSaved;
     if (saved) sweepMonthly = new Set(saved.filter(function (row) {
-      return row.sold_30_days != null;
+      return row.sold_30_days != null || row.sold_30_days_floor != null;
     }).map(function (row) { return String(row.item_id); }));
     sweepQueued = nextQueued;
     var searches = Array.from(sweepQueued).filter(function (url) {
@@ -1634,7 +1639,7 @@
       searches ? searches + (searches === 1 ? ' loja na fila' : ' lojas na fila') : '',
       pdps ? pdps + ' PDPs na fila' : '',
       saved ? sweepSaved.size + ' snapshots salvos hoje' : 'não foi possível verificar os snapshots',
-      saved ? sweepMonthly.size + '/' + ids.length + ' com vendas 30d hoje' : ''
+      saved ? sweepMonthly.size + '/' + ids.length + ' com vendas 30d hoje (exatas ou piso)' : ''
     ].filter(Boolean).join(' · ');
     var report = sweepReportText(queue && queue.report);
     $('#sweep-report').hidden = !report;
@@ -1686,7 +1691,9 @@
     sweepStarting = true;
     sweepError = '';
     $('#sweep-prog').textContent = 'iniciando varredura…';
-    var res = await sweepMessage(search ? { type: 'SSP_SWEEP_SEARCH', urls: urls, targets: targets }
+    var res = await sweepMessage(search ? {
+      type: 'SSP_SWEEP_SEARCH', urls: urls, targets: targets, prioritizeSelection: selIds().length > 0
+    }
       : { type: 'SSP_SWEEP', urls: urls });
     sweepStarting = false;
     if (!res && search) sweepError = 'atualize e recarregue a extensão para varrer vendas 30d';

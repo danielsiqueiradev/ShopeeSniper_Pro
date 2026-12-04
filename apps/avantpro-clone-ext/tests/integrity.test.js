@@ -29,7 +29,7 @@ function fixture(fetch, tracked = {}, configured = true) {
       alarms: { onAlarm: listen() },
       runtime: {
         onMessage: listen((fn) => { onWorkerMessage = fn; }),
-        onMessageExternal: listen(), onStartup: listen()
+        onMessageExternal: listen(), onStartup: listen(), onInstalled: listen()
       },
       tabs: { sendMessage: async (_id, msg) => { replies.push(msg); onOverlayMessage(msg); } }
     }
