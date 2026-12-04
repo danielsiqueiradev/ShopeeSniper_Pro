@@ -26,7 +26,7 @@
     },
     {
       "matches": ["https://shopee.com.br/*", "https://*.shopee.com.br/*"],
-      "js": ["src/content_overlay.js"],
+      "js": ["src/search_sales.js", "src/content_overlay.js"],
       "css": ["src/styles.css"],
       "world": "ISOLATED",
       "run_at": "document_idle"

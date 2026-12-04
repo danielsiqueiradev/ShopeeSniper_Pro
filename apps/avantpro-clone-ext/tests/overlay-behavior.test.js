@@ -4,7 +4,8 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
 
-const source = readFileSync(path.join(__dirname, '../src/content_overlay.js'), 'utf8');
+const source = readFileSync(path.join(__dirname, '../src/search_sales.js'), 'utf8') + '\n' +
+  readFileSync(path.join(__dirname, '../src/content_overlay.js'), 'utf8');
 const overlay = source.replace(/\}\)\(\);\s*$/, `
   globalThis.state = { autoTrackOpportunities, decorateVisibleCards, exportCSV, isOppCandidate,
     items, maybeRenderDrawer, ratings, refreshTopBar };
@@ -61,8 +62,8 @@ function fixture(paused = false, href = product(2), scripts = [], sweepContext) 
   return {
     ...ctx.state, location, messages, initial, posted, reply, fields, links, bar, flush, scrolls, intervals, pdpSold,
     receive: (payload) => receive({ data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test', payload } }),
-    observe: (payload, error, httpError, listingResult, unreadable) => receive({ source: ctx.window,
-      data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test?ignored=1', payload, error, httpError, listingResult, unreadable } }),
+    observe: (payload, error, httpError, listingResult, unreadable, extra) => receive({ source: ctx.window,
+      data: { source: 'SHOPEE_SNIPER_INTERCEPT', route: '/api/test?ignored=1', payload, error, httpError, listingResult, unreadable, ...extra } }),
     drawer: () => drawer, csv: () => csv.text()
   };
 }
@@ -98,6 +99,31 @@ test('an unreadable response is forwarded as a sweep diagnostic without ingest',
   assert.equal(browser.messages[0].route, '/api/test');
   assert.equal(browser.messages[0].unreadable, true);
   assert.equal(browser.messages[0].items.length, 0);
+});
+
+test('an early shop search card supplies monthly sales and reports only recognized sales fields', () => {
+  const browser = fixture(false, shopSearch + '#ssp-sweep');
+  const payload = { data: { items: [{
+    item_basic: {}, item_data: { itemid: 10, shopid: 1, name: 'Not diagnostic data' },
+    item_card_displayed_asset: { sold_count: {
+      text: '948 Vendido/Mês', label: 'Bearer fixture-sensitive', token: 'fixture-sensitive'
+    } }
+  }, { item_data: { itemid: 11, shopid: 1 }, item_card_display_sold_count: '42 vendidos' }] } };
+  browser.observe(payload, undefined, undefined, 'items', undefined,
+    { route: '/api/v4/search/search_items', diagnosticOnly: true });
+  const [observation] = browser.messages;
+  assert.equal(observation.items[0].sold_30_days, 948);
+  assert.deepEqual(Object.entries(observation.items[0].searchSalesFields).sort(), [
+    ['item_card_displayed_asset.sold_count.label', null],
+    ['item_card_displayed_asset.sold_count.text', '948 Vendido/Mês']
+  ]);
+  assert.doesNotMatch(JSON.stringify(observation), /fixture-sensitive|Not diagnostic data/);
+  browser.flush();
+  const ingest = browser.messages.find(({ type }) => type === 'SSP_INGEST_ITEMS');
+  assert.equal(ingest.items[0].sold_30_days, 948);
+  assert.equal(ingest.items[0].searchSalesFields, undefined);
+  assert.equal(ingest.items[1].historical_sold, 42);
+  assert.equal(ingest.items[1].sold_30_days, undefined);
 });
 
 test('structured monthly sales in the initial HTML are reported without any API response', () => {
