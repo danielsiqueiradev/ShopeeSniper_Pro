@@ -5,8 +5,9 @@ const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
 
 const source = (name) => readFileSync(path.join(__dirname, '../src', name), 'utf8');
-const background = source('background.js');
-const overlay = source('content_overlay.js');
+const sales = source('search_sales.js');
+const background = 'const importScripts = () => {};\n' + sales + '\n' + source('background.js');
+const overlay = sales + '\n' + source('content_overlay.js');
 const wait = () => new Promise(setImmediate);
 const ok = (rows) => ({ ok: true, json: async () => rows });
 
@@ -86,6 +87,37 @@ test('shop search item_basic sales are sent to the RPC as monthly sales', async 
     const [sent] = JSON.parse(init.body).payload.items;
     return [sent.itemid, sent.shopid, sent.sold_30_days, sent.historical_sold];
   }), [[10, 7, 38, 100], [10, 7, 38, 100]]);
+});
+
+test('shop search RPC reads only qualified card counts as monthly and preserves legacy sales', async () => {
+  const browser = fixture(async () => ok([]));
+  const wrap = (id, count) => ({
+    item_basic: {}, item_data: { itemid: id, shopid: 7 },
+    item_card_displayed_asset: { sold_count: count }
+  });
+  await browser.message({
+    type: 'SSP_INGEST', route: '/api/v4/search/search_items',
+    payload: { data: { items: [
+      wrap(1, { historical_sold_count: 950, historical_sold_count_text: '1,2 mil Vendido/Mês' }),
+      wrap(2, '42 vendidos'),
+      wrap(3, undefined),
+      wrap(4, '10mil+ Vendido/Mês'),
+      { item_basic: { itemid: 5, shopid: 7, sold: 38, historical_sold: 100 },
+        item_card_display_sold_count: { text: '940 Vendido/Mês' } },
+      { item_basic: { itemid: 6, shopid: 7, sold: 38 },
+        item_card_display_sold_count: 38 },
+      wrap(7, { label: 'MÊS', display_sold_count: 0 }),
+      { item_data: { itemid: 8, shopid: 7, item_card_display_sold_count: '1,001k /mês' } },
+      wrap(9, { text: '948 Vendido/Mês' }),
+      wrap(10, { label: 'mês', text: '54 vendidos' })
+    ] } }
+  });
+  const rpc = browser.requests.find(({ url }) => url.endsWith('/ingest_shopee_batch'));
+  assert.deepEqual(JSON.parse(rpc.init.body).payload.items.map((i) =>
+    [i.itemid, i.sold_30_days, i.historical_sold]), [
+    [1, 1200, 950], [2, null, 42], [3, null, null], [4, null, null],
+    [5, 38, 100], [6, 38, 38], [7, 0, null], [8, 1001, null], [9, 948, null], [10, 54, null]
+  ]);
 });
 
 test('PDP stats fill only missing lifetime sales from the latest snapshot with a count', async () => {

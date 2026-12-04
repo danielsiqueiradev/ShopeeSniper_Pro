@@ -4,7 +4,9 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
 
-const background = readFileSync(path.join(__dirname, '../src/background.js'), 'utf8');
+const background = 'const importScripts = () => {};\n' +
+  readFileSync(path.join(__dirname, '../src/search_sales.js'), 'utf8') + '\n' +
+  readFileSync(path.join(__dirname, '../src/background.js'), 'utf8');
 
 test('the backend request sends a key only when configured in extension storage', async () => {
   const settings = { backendUrl: 'https://backend.example.test' };

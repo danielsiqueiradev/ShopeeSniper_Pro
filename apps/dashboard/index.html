@@ -1588,6 +1588,12 @@
           else if (page.listingResult === 'empty') status = 'busca vazia';
         }
         lines.push(id + (names.get(id) ? ' — ' + names.get(id) : '') + ': ' + [status].concat(errors).join(' · '));
+        if (Object.hasOwn(page.searchSalesFields || {}, id)) {
+          var fields = Object.entries(page.searchSalesFields[id]).map(function ([field, value]) {
+            return field + '=' + (value == null ? '(sem valor de venda reconhecido)' : value);
+          });
+          lines.push('  Campos de vendas: ' + (fields.join('; ') || 'nenhum campo do card na resposta'));
+        }
       });
       if (!page.listening) lines.push('Sem diagnóstico recebido da aba de busca.');
       var unreadableRoutes = new Set(page.unreadableRoutes || []);

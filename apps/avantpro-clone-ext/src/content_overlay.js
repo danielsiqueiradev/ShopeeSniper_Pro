@@ -318,23 +318,39 @@
     var d = ev.data;
     if (!d || d.source !== 'SHOPEE_SNIPER_INTERCEPT' || typeof d.route !== 'string') return;
     var payload = d.payload && typeof d.payload === 'object' ? d.payload : null;
+    var searchItems = payload && d.route === SEARCH_ITEMS_ROUTE ? (payload.data || payload).items : null;
     try {
       if (isCurrentShopSweep() && ev.source === window) {
         var route = d.route.match(/\/api\/[^?#]*/);
+        var observed = payload ? extractItems(payload, searchItems, true) : [];
         safeSend({
           type: 'SSP_SWEEP_OBSERVED', route: route && route[0], error: d.error, httpError: d.httpError,
           listingResult: d.listingResult, unreadable: d.unreadable,
-          items: payload ? extractItems(payload).map(sweepObservationItem) : []
+          items: observed.map(sweepObservationItem)
         });
+        if (d.diagnosticOnly && Array.isArray(searchItems)) {
+          observed.forEach(function (item) {
+            var id = String(item.itemid || item.item_id);
+            if (!Object.keys(item.searchSalesFields).length) return;
+            var current = ingestQueue.get(id) || items.get(id);
+            if (!(current?.sold_30_days == null && item.sold_30_days != null) &&
+                !(current?.historical_sold == null && item.historical_sold != null)) return;
+            delete item.searchSalesFields;
+            queueItem(normItem(Object.assign({}, item, current, {
+              sold_30_days: current?.sold_30_days ?? item.sold_30_days,
+              historical_sold: current?.historical_sold ?? item.historical_sold
+            })));
+          });
+        }
       }
-      if (payload && !d.diagnosticOnly) handlePayload(d.route, payload);
+      if (payload && !d.diagnosticOnly) handlePayload(d.route, payload, searchItems);
     } catch (e) {
       console.warn('[ShopeeSniper] erro no payload', e);
     }
   });
 
-  function handlePayload(route, p) {
-    var list = extractItems(p);
+  function handlePayload(route, p, searchItems) {
+    var list = extractItems(p, searchItems);
     list.forEach(function (it) {
       var id = it.itemid || it.item_id;
       if (!id) return;
@@ -398,7 +414,12 @@
     safeSend({ type: 'SSP_INGEST', route: route, payload: p });
   }
 
-  function extractItems(p) {
+  function extractItems(p, searchItems, diagnostics) {
+    if (Array.isArray(searchItems)) {
+      return searchItems.map(function (entry) {
+        return searchCardItem(entry, isPdpShape, diagnostics);
+      }).filter(Boolean);
+    }
     // deep-scan: qualquer objeto com itemid + (price|name|rating) vira item.
     // Robusto pra shapes diferentes (search_items, recommend/sections, get_pc).
     var out = [];
@@ -876,7 +897,8 @@
     return {
       id: it.itemid || it.item_id,
       sold_30_days: it.sold_30_days, sold: it.sold, historical_sold: it.historical_sold,
-      item_status: Boolean(it.item_status || it.models || it.description || it.attributes)
+      item_status: Boolean(it.item_status || it.models || it.description || it.attributes),
+      searchSalesFields: it.searchSalesFields
     };
   }
 

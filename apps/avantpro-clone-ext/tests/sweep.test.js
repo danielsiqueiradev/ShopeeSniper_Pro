@@ -4,7 +4,9 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
 
-const background = readFileSync(path.join(__dirname, '../src/background.js'), 'utf8');
+const background = 'const importScripts = () => {};\n' +
+  readFileSync(path.join(__dirname, '../src/search_sales.js'), 'utf8') + '\n' +
+  readFileSync(path.join(__dirname, '../src/background.js'), 'utf8');
 const dashboard = readFileSync(path.join(__dirname, '../../dashboard/index.html'), 'utf8');
 const dashboardSweep = dashboard.split('// ---------- varredura: ritual diário direto do site ----------')[1]
   .split('// ---------- UI ----------')[0];
@@ -303,6 +305,33 @@ test('the dashboard distinguishes an unreadable API response from no captured re
     'APIs: ' + route + ' (resposta ilegível)',
     'APIs: nenhuma resposta capturada'
   ]);
+});
+
+test('the report only shows allowlisted card sales fields for a tracked search target', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const search = shopListing(7);
+  await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [search], targets: { [search]: ['10', '20'] } });
+  await browser.observe({ route: '/api/v4/search/search_items', items: [
+    { id: '10', sold_30_days: 948, searchSalesFields: {
+      'item_card_displayed_asset.sold_count.text': '948 Vendido/Mês',
+      'item_card_displayed_asset.sold_count.label': 'Bearer fixture-sensitive',
+      'item_card_display_sold_count': 0,
+      'Authorization': 'fixture-sensitive'
+    } },
+    { id: '20', searchSalesFields: {} },
+    { id: '30', searchSalesFields: { 'item_card_display_sold_count': '777 vendidos' } }
+  ] });
+  const { report } = await browser.tick();
+  assert.deepEqual(Object.keys(report.results[search].searchSalesFields).sort(), ['10', '20']);
+  const ctx = { state: { trk: [] }, setInterval: () => {} };
+  runInNewContext(dashboardSweep, ctx);
+  const text = ctx.sweepReportText(report);
+  assert.match(text, /10: apareceu com vendas 30d/);
+  assert.match(text, /item_card_displayed_asset\.sold_count\.text=948 Vendido\/Mês/);
+  assert.match(text, /item_card_display_sold_count=0/);
+  assert.match(text, /nenhum campo do card na resposta/);
+  assert.doesNotMatch(text + JSON.stringify(report), /fixture-sensitive|Authorization|777/);
 });
 
 test('a start request cannot report another active sweep as success', async () => {

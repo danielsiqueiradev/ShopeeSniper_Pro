@@ -118,6 +118,11 @@ Só entram no indicador os valores gravados no Supabase: uma busca pode
 não mostrar o item ou não fornecer o dado. O texto
 “X vendidos” do card não é tratado como vendas de 30 dias. A varredura
 das páginas de produto continua disponível para os outros campos.
+Na resposta de busca, o contador do card só preenche o mensal se tiver
+rótulo explícito de mês. Sem esse rótulo, só pode preencher o acumulado.
+O diagnóstico mostra os campos de vendas da resposta para o item rastreado.
+Valores com vírgula e sufixo `mil`/`k` são lidos em pt-BR (`1,2 mil` = 1.200);
+contagens com `+` são exibidas no diagnóstico, mas não gravadas como exatas.
 
 ```bash
 cd apps/web-dashboard

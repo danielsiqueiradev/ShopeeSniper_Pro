@@ -4,7 +4,8 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
 
-const source = readFileSync(path.join(__dirname, '../src/content_overlay.js'), 'utf8');
+const source = readFileSync(path.join(__dirname, '../src/search_sales.js'), 'utf8') + '\n' +
+  readFileSync(path.join(__dirname, '../src/content_overlay.js'), 'utf8');
 const overlay = source.replace(/\}\)\(\);\s*$/, `
   globalThis.render = { renderTrackedPanel, badgeHTML, skuTableHTML, sellerCardHTML,
     mediaHTML, entryPlanHTML, painMinerHTML, maybeRenderDrawer, items };

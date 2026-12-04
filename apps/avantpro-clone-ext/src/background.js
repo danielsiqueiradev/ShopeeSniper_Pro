@@ -15,6 +15,8 @@
 // supabaseUrl/supabaseKey = projeto + anon key (pública por design; a
 // proteção real é o RLS + RPC SECURITY DEFINER). Sobrescrevíveis via
 // chrome.storage.local se precisar apontar pra outro projeto.
+importScripts('search_sales.js');
+
 const DEFAULTS = {
   backendUrl: 'http://localhost:8000',
   supabaseUrl: 'https://uiaryvsqcaevatfkxuop.supabase.co',
@@ -243,6 +245,10 @@ async function recordSweepObservation(msg, sender) {
     const sales = soldFields(item);
     const level = sales.sold_30_days != null ? 3 : sales.historical_sold != null ? 2 : 1;
     seen[id] = Math.max(seen[id], level);
+    if (msg.route === SEARCH_ITEMS_ROUTE && item.searchSalesFields && typeof item.searchSalesFields === 'object') {
+      const fields = active.observations.searchSalesFields ||= {};
+      Object.assign(fields[id] ||= {}, cleanSearchSaleFields(item.searchSalesFields));
+    }
   }
   if (typeof msg.route === 'string' && /^\/api\/[\w/.-]{1,150}$/.test(msg.route)) {
     if (!routes.includes(msg.route)) routes.push(msg.route);
@@ -402,7 +408,7 @@ async function ingest(route, payload) {
 
   // 2) Supabase direto (se configurado)
   if (c.supabaseUrl && c.supabaseKey) {
-    const items = extractForRpc(payload);
+    const items = extractForRpc(payload, route);
     if (!items.length) return;
     await fetch(`${c.supabaseUrl}/rest/v1/rpc/ingest_shopee_batch`, {
       method: 'POST',
@@ -434,11 +440,13 @@ function soldFields(i) {
   return { sold_30_days: s30 != null ? s30 : sold, historical_sold: hist };
 }
 
-function extractForRpc(p) {
+function extractForRpc(p, route) {
   const data = (p && p.data) || p || {};
   let list = [];
   if (Array.isArray(data.items)) {
-    list = data.items.map((i) => i.item_basic || i);
+    list = route === SEARCH_ITEMS_ROUTE
+      ? data.items.map((i) => searchCardItem(i, isPdpShape))
+      : data.items.map((i) => i.item_basic || i);
   } else if (data.item) {
     list = [data.item];
   } else if (data.itemid || data.item_id) {
