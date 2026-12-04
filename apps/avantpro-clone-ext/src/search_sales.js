@@ -55,6 +55,7 @@ function searchCardItem(entry, isPdpShape, diagnostics = false) {
       const text = counter.filter((value) => typeof value === 'string');
       const labeled = text.filter(isMonthly);
       const hasStandaloneLabel = labeled.some((value) => !/\d/.test(value));
+      for (const value of labeled) monthly ??= searchSaleCount(value);
       if (text.some((value) => value.includes('+'))) {
         for (const value of text) {
           if (hasStandaloneLabel || isMonthly(value)) floor ??= searchSaleCount(value, true);
@@ -62,7 +63,6 @@ function searchCardItem(entry, isPdpShape, diagnostics = false) {
         return;
       }
       if (labeled.length) {
-        for (const value of labeled) monthly ??= searchSaleCount(value);
         if (hasStandaloneLabel) {
           for (const value of counter) monthly ??= searchSaleCount(value);
         }

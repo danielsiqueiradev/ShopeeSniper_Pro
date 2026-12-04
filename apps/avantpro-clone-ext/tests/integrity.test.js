@@ -179,6 +179,29 @@ test('explicit historical card counts win over display counts and unqualified pl
   }
 });
 
+test('an explicitly labeled exact count wins over a plus label in the same counter', async () => {
+  const browser = fixture(async () => ok([]));
+  await browser.message({
+    type: 'SSP_INGEST', route: '/api/v4/search/search_items',
+    payload: { data: { items: [
+      {
+        item_data: { itemid: 1, shopid: 7 },
+        item_card_display_sold_count: {
+          historical_sold_count_text: '1mil+ Vendido/Mês',
+          historical_sold_count: '1.234 Vendido/Mês'
+        }
+      },
+      {
+        item_data: { itemid: 2, shopid: 7 },
+        item_card_displayed_asset: { sold_count: { text: '+', count: '224/mês' } }
+      }
+    ] } }
+  });
+  const rpc = browser.requests.find(({ url }) => url.endsWith('/ingest_shopee_batch'));
+  assert.deepEqual(JSON.parse(rpc.init.body).payload.items.map((item) =>
+    [item.sold_30_days, item.sold_30_days_floor]), [[1234, null], [224, null]]);
+});
+
 test('a zero lifetime count preserves structured monthly sales in search and overlay ingest', async () => {
   const browser = fixture(async () => ok([]));
   const items = [30, 0, undefined].map((sold, index) => ({
