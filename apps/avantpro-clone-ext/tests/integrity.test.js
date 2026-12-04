@@ -11,8 +11,8 @@ const overlay = sales + '\n' + source('content_overlay.js');
 const wait = () => new Promise(setImmediate);
 const ok = (rows) => ({ ok: true, json: async () => rows });
 
-function fixture(fetch, tracked = {}, configured = true) {
-  let onWorkerMessage, onOverlayMessage;
+function fixture(fetch, tracked = {}, configured = true, storefront) {
+  let onWorkerMessage, onOverlayMessage, flush;
   let cache = JSON.stringify(tracked);
   const requests = [], replies = [], alerts = [], confirmations = [], outgoing = [];
   const listen = (addListener = () => {}) => ({ addListener });
@@ -34,28 +34,117 @@ function fixture(fetch, tracked = {}, configured = true) {
       tabs: { sendMessage: async (_id, msg) => { replies.push(msg); onOverlayMessage(msg); } }
     }
   });
+  const pageListeners = [];
+  const events = [];
+  const window = {
+    location: storefront && new URL('https://shopee.com.br/search?shop=400311012&sortBy=sales'),
+    addEventListener: (_, listener) => pageListeners.push(listener),
+    postMessage: (msg) => events.push(msg),
+    alert: (message) => alerts.push(message),
+    confirm: (message) => { confirmations.push(message); return true; }
+  };
+  function deliver() {
+    while (events.length) {
+      const data = events.shift();
+      pageListeners.forEach((listener) => listener({ source: window, data }));
+    }
+  }
+  if (storefront) {
+    class XMLHttpRequest {
+      open() {}
+      addEventListener(_, listener) { this.load = listener; }
+      send() { this.load.call(this); }
+    }
+    runInNewContext(source('interceptor.js'), {
+      window, location: window.location, XMLHttpRequest, setTimeout() {}, setInterval() {},
+      console: { log() {} }, localStorage: { removeItem() {} },
+    });
+    storefront.capture = (payload) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', '/api/v4/search/search_items?shopid=400311012');
+      xhr.responseType = 'json';
+      xhr.response = payload;
+      xhr.status = 200;
+      xhr.send();
+      deliver();
+    };
+    if (storefront.early) storefront.capture(storefront.early);
+  }
   runInNewContext(overlay, {
     document: { documentElement: {}, querySelectorAll: () => [], getElementById: () => null },
-    window: { addEventListener() {}, alert: (message) => alerts.push(message),
-      confirm: (message) => { confirmations.push(message); return true; } },
+    window,
+    URLSearchParams,
     MutationObserver: class { observe() {} },
-    setTimeout() {}, setInterval() {},
+    setTimeout() {}, setInterval(fn, ms) { if (ms === 5000) flush = fn; },
     localStorage: {
       getItem: (key) => key === 'ssp_tracked' ? cache : null,
       setItem: (key, value) => { if (key === 'ssp_tracked') cache = value; }
     },
     chrome: { runtime: {
       onMessage: listen((fn) => { onOverlayMessage = fn; }),
-      sendMessage: (msg) => outgoing.push(msg)
+      sendMessage: (msg, cb) => {
+        outgoing.push(msg);
+        if (!storefront) return;
+        if (msg.type === 'SSP_SWEEP_CONTEXT') cb({ shopId: '400311012' });
+        if (msg.type === 'SSP_INGEST' || msg.type === 'SSP_INGEST_ITEMS') onWorkerMessage(msg, {});
+      }
     } }
   });
   outgoing.length = 0;
+  deliver();
   return {
     requests, replies, alerts, confirmations, outgoing,
-    cache: () => JSON.parse(cache),
+    cache: () => JSON.parse(cache), flush,
     message: async (msg) => { onWorkerMessage(msg, { tab: { id: 1 } }); await wait(); }
   };
 }
+
+const floorCapture = () => ({ data: { items: [{
+  item_basic: {}, item_data: { itemid: 18499299116, shopid: 400311012 },
+  item_card_displayed_asset: { sold_count: { text: '1mil+ Vendido/Mês' } },
+  item_card_display_sold_count: {
+    historical_sold_count: 4453, display_sold_count: null,
+    historical_sold_count_text: null, display_sold_count_text: ''
+  }
+}] } });
+
+for (const early of [true, false]) {
+  test(`redirected storefront sends the floor to the RPC (${early ? 'early replay' : 'live capture'})`, async () => {
+    const storefront = { early: early && floorCapture() };
+    const browser = fixture(async () => ok([]), {}, true, storefront);
+    if (!early) storefront.capture(floorCapture());
+    browser.flush();
+    await wait();
+    assert.equal(browser.outgoing.some((item) => item.type === 'SSP_INGEST'), !early);
+    const rpc = browser.requests.filter(({ url }) => url.endsWith('/ingest_shopee_batch'));
+    assert.equal(rpc.length, early ? 1 : 2);
+    for (const { init } of rpc) {
+      const [item] = JSON.parse(init.body).payload.items;
+      assert.deepEqual([item.itemid, item.sold_30_days, item.sold_30_days_floor, item.historical_sold],
+        [18499299116, null, 1000, 4453]);
+    }
+  });
+}
+
+test('a pending optional backend does not block direct floor writes from either capture path', async () => {
+  for (const early of [true, false]) {
+    const storefront = { early: early && floorCapture() };
+    const browser = fixture((url) => url.pathname === '/ingest/payload'
+      ? new Promise(() => {}) : ok([]), {}, true, storefront);
+    if (!early) storefront.capture(floorCapture());
+    browser.flush();
+    await wait();
+    const backend = browser.requests.filter(({ url }) => url.endsWith('/ingest/payload'));
+    const rpc = browser.requests.filter(({ url }) => url.endsWith('/ingest_shopee_batch'));
+    assert.equal(backend.length, early ? 1 : 2);
+    assert.equal(rpc.length, early ? 1 : 2);
+    for (const { init } of rpc) {
+      const [item] = JSON.parse(init.body).payload.items;
+      assert.equal(item.sold_30_days_floor, 1000);
+      assert.equal(item.sold_30_days, null);
+    }
+  }
+});
 
 test('raw and normalized ingest preserve monthly and historical sales', async () => {
   const browser = fixture(async () => ok([]));
