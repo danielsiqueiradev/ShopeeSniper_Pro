@@ -283,21 +283,47 @@
   // ======================================================================
   // Captura
   // ======================================================================
-  var sweepPage = window.location;
-  var sweepUrl = sweepPage?.hash === '#ssp-sweep' && /^\/shop\/[1-9]\d*\/search$/.test(sweepPage.pathname) &&
-    sweepPage.search === '?sortBy=sales'
-    ? sweepPage.href : null;
+  function redirectedSweepShop(page) {
+    if (page?.pathname !== '/search' || (page.hash && page.hash !== '#ssp-sweep')) return null;
+    var match = page.search.match(/^(?:\?shop=([1-9]\d*)&sortBy=sales|\?sortBy=sales&shop=([1-9]\d*))$/);
+    return match ? match[1] || match[2] : null;
+  }
+
+  function markedSweepShop(page) {
+    if (page?.hash !== '#ssp-sweep' || page.search !== '?sortBy=sales') return null;
+    return page.pathname.match(/^\/shop\/([1-9]\d*)\/search$/)?.[1] || null;
+  }
+
+  var sweepShop = markedSweepShop(window.location);
+  function isCurrentShopSweep() {
+    return Boolean(sweepShop && sweepShop ===
+      (markedSweepShop(window.location) || redirectedSweepShop(window.location)));
+  }
+
+  function authorizeRedirectedSweep() {
+    if (!redirectedSweepShop(window.location)) return;
+    try {
+      chrome.runtime.sendMessage({ type: 'SSP_SWEEP_CONTEXT' }, function (reply) {
+        if (chrome.runtime.lastError || !reply?.shopId ||
+            reply.shopId !== redirectedSweepShop(window.location)) return;
+        sweepShop = reply.shopId;
+        harvestEmbeddedData();
+        startShopSearchSweep();
+      });
+    } catch (e) {}
+  }
+
   var sweepCardsSeen = new Set();
   window.addEventListener('message', function (ev) {
     var d = ev.data;
     if (!d || d.source !== 'SHOPEE_SNIPER_INTERCEPT' || typeof d.route !== 'string') return;
     var payload = d.payload && typeof d.payload === 'object' ? d.payload : null;
     try {
-      if (sweepUrl && window.location.href === sweepUrl && ev.source === window) {
+      if (isCurrentShopSweep() && ev.source === window) {
         var route = d.route.match(/\/api\/[^?#]*/);
         safeSend({
           type: 'SSP_SWEEP_OBSERVED', route: route && route[0], error: d.error, httpError: d.httpError,
-          listingResult: d.listingResult,
+          listingResult: d.listingResult, unreadable: d.unreadable,
           items: payload ? extractItems(payload).map(sweepObservationItem) : []
         });
       }
@@ -520,8 +546,10 @@
   }
 
   function startShopSearchSweep() {
-    if (!sweepUrl) return;
-    scrollForLazyContent(null, function () { return window.location.href === sweepUrl; });
+    if (!isCurrentShopSweep()) return;
+    scrollForLazyContent(null, isCurrentShopSweep);
+    reportSweepCards(true);
+    window.postMessage({ source: 'SSP_SWEEP_READY' }, '*');
   }
 
   function refreshTopBar() {
@@ -795,7 +823,7 @@
   function harvestEmbeddedData() {
     var scripts = document.querySelectorAll('script');
     var found = 0;
-    var observations = sweepUrl && window.location.href === sweepUrl ? [] : null;
+    var observations = isCurrentShopSweep() ? [] : null;
     for (var i = 0; i < scripts.length; i++) {
       var t = scripts[i].textContent;
       if (!t || t.length < 100 || t.indexOf('itemid') === -1) continue;
@@ -853,7 +881,7 @@
   }
 
   function reportSweepCards(initial) {
-    if (!sweepUrl || window.location.href !== sweepUrl) return;
+    if (!isCurrentShopSweep()) return;
     var found = [];
     document.querySelectorAll('a[href*="-i."], a[href*="/product/"]').forEach(function (link) {
       var ids = parseIds(link.href);
@@ -1738,9 +1766,6 @@
   // baixa os itens 📌 do Supabase (sync entre PCs) → SSP_TRACK_RESULT
   safeSend({ type: 'SSP_TRACK_LIST' });
   schedulePaint();
-  startShopSearchSweep();
-  if (sweepUrl) {
-    reportSweepCards(true);
-    window.postMessage({ source: 'SSP_SWEEP_READY' }, '*');
-  }
+  if (sweepShop) startShopSearchSweep();
+  else authorizeRedirectedSweep();
 })();

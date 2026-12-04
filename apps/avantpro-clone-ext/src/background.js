@@ -29,6 +29,14 @@ async function cfg() {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type) return;
 
+  if (msg.type === 'SSP_SWEEP_CONTEXT') {
+    withSweep(async () => {
+      const active = (await chrome.storage.session.get(SWEEP_KEY))[SWEEP_KEY];
+      sendResponse({ shopId: sweepSenderShop(active, sender) });
+    }).catch((e) => { logSweepError(e); sendResponse({ shopId: null }); });
+    return true;
+  }
+
   if (msg.type === 'SSP_SWEEP_OBSERVED') {
     withSweep(() => recordSweepObservation(msg, sender))
       .then(() => sendResponse({ ok: true }))
@@ -207,13 +215,25 @@ async function sweepStep() {
   await chrome.storage.session.set({ [SWEEP_KEY]: activePage });
 }
 
-async function recordSweepObservation(msg, sender) {
-  const active = (await chrome.storage.session.get(SWEEP_KEY))[SWEEP_KEY];
-  if (!active?.observations || sender.tab?.id !== active.tabId || sender.frameId !== 0) return;
+function sweepSenderShop(active, sender) {
+  if (!active?.observations || sender.tab?.id !== active.tabId || sender.frameId !== 0 ||
+      (active.documentId && sender.documentId !== active.documentId)) return null;
   const expected = new URL(active.url);
   expected.hash = SWEEP_TAB_HASH;
-  if (sender.url !== expected.href) return;
-  if (active.documentId && sender.documentId !== active.documentId) return;
+  const shopId = expected.pathname.split('/')[2];
+  if (sender.url === expected.href) return shopId;
+  if (!isSweepUrl(sender.url)) return null;
+  const landed = new URL(sender.url);
+  if (landed.origin === expected.origin && landed.pathname === '/search' &&
+      (!landed.hash || landed.hash === SWEEP_TAB_HASH) &&
+      (landed.search === '?shop=' + shopId + '&sortBy=sales' ||
+       landed.search === '?sortBy=sales&shop=' + shopId)) return shopId;
+  return null;
+}
+
+async function recordSweepObservation(msg, sender) {
+  const active = (await chrome.storage.session.get(SWEEP_KEY))[SWEEP_KEY];
+  if (!sweepSenderShop(active, sender)) return;
   active.documentId = sender.documentId;
 
   const { seen, routes, errors } = active.observations;
@@ -224,8 +244,13 @@ async function recordSweepObservation(msg, sender) {
     const level = sales.sold_30_days != null ? 3 : sales.historical_sold != null ? 2 : 1;
     seen[id] = Math.max(seen[id], level);
   }
-  if (typeof msg.route === 'string' && /^\/api\/[\w/.-]{1,150}$/.test(msg.route) &&
-      !routes.includes(msg.route)) routes.push(msg.route);
+  if (typeof msg.route === 'string' && /^\/api\/[\w/.-]{1,150}$/.test(msg.route)) {
+    if (!routes.includes(msg.route)) routes.push(msg.route);
+    if (msg.unreadable === true) {
+      const unreadableRoutes = active.observations.unreadableRoutes ||= [];
+      if (!unreadableRoutes.includes(msg.route)) unreadableRoutes.push(msg.route);
+    }
+  }
   if (Number.isSafeInteger(msg.error) && msg.error > 0 && !errors.includes(msg.error)) errors.push(msg.error);
   if (Number.isSafeInteger(msg.httpError) && msg.httpError >= 400 && msg.httpError <= 599) {
     const httpErrors = active.observations.httpErrors ||= [];

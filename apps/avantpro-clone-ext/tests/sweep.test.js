@@ -78,17 +78,18 @@ function fakeBrowser() {
   }
   const message = (data, url = dashboardUrl) => new Promise((resolve) => onMessage(data, { url }, resolve));
   const status = () => message({ type: 'SSP_SWEEP_STATUS' });
-  const observe = (data, sender) => {
+  const internal = (data, sender) => {
     const tab = [...tabs.values()].find((t) => t.url.endsWith('#ssp-sweep'));
-    return new Promise((resolve) => onInternal({ type: 'SSP_SWEEP_OBSERVED', ...data },
+    return new Promise((resolve) => onInternal(data,
       { tab, frameId: 0, url: tab?.url, ...sender }, resolve));
   };
+  const observe = (data, sender) => internal({ type: 'SSP_SWEEP_OBSERVED', ...data }, sender);
   async function tick() {
     now += 30_000;
     if (alarm) onAlarm(alarm);
     return status();
   }
-  return { worker, message, status, tick, observe, visits, reloads, tabs, hasAlarm: () => Boolean(alarm) };
+  return { worker, message, status, tick, observe, internal, visits, reloads, tabs, hasAlarm: () => Boolean(alarm) };
 }
 
 test('an accepted queue survives worker and browser restarts without skipping the interrupted PDP', async () => {
@@ -236,6 +237,37 @@ test('the worker saves an empty listing and does not let an empty reply override
   assert.equal(status.report.results[secondShop].listingResult, 'items');
 });
 
+test('only the active tab can report from an exact same-shop storefront redirect', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const search = shopListing(7);
+  const origin = 'https://shopee.com.br';
+  await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [search], targets: { [search]: ['10'] } });
+  for (const sender of [
+    { url: origin + '/search?shop=8&sortBy=sales' },
+    { url: origin + '/search?shop=7&sortBy=sales&extra=1' },
+    { url: origin + '/search?shop=7&sortBy=sales&shop=7' },
+    { url: origin + '/buyer/login?next=/search?shop=7&sortBy=sales' },
+    { url: origin + '/verify/traffic#ssp-sweep' },
+    { url: origin + '/search?shop=7&sortBy=sales', tab: { id: 999 } }
+  ]) {
+    const context = await browser.internal({ type: 'SSP_SWEEP_CONTEXT' }, sender);
+    assert.equal(context.shopId, null);
+    await browser.observe({ route: '/api/rejected' }, sender);
+  }
+  for (const url of [
+    origin + '/search?shop=7&sortBy=sales',
+    origin + '/search?sortBy=sales&shop=7#ssp-sweep'
+  ]) {
+    const context = await browser.internal({ type: 'SSP_SWEEP_CONTEXT' }, { url });
+    assert.equal(context.shopId, '7');
+    await browser.observe({ route: '/api/accepted', items: [{ id: '10', sold_30_days: 0 }] }, { url });
+  }
+  const { report } = await browser.tick();
+  assert.deepEqual(report.results[search].routes, ['/api/accepted']);
+  assert.equal(report.results[search].seen[10], 3);
+});
+
 test('only the deployed dashboard can read saved monthly diagnostics', async () => {
   const browser = fakeBrowser();
   browser.worker();
@@ -250,6 +282,27 @@ test('only the deployed dashboard can read saved monthly diagnostics', async () 
   }
   assert.deepEqual((await browser.message({ type: 'SSP_SWEEP_STATUS' },
     dashboardUrl.replace(/index\.html$/, '') + '?tab=tracked')).report, report);
+});
+
+test('the dashboard distinguishes an unreadable API response from no captured response', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const one = shopListing(1), two = shopListing(2);
+  await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [one, two] });
+  const route = '/api/v4/shop/search_items';
+  await browser.observe({ route, unreadable: true });
+  await browser.observe({ route, unreadable: true });
+  await browser.tick();
+  await browser.observe({ items: [] });
+  const { report } = await browser.tick();
+  assert.deepEqual(report.results[one].unreadableRoutes, [route]);
+  const ctx = { state: { trk: [] }, setInterval: () => {} };
+  runInNewContext(dashboardSweep, ctx);
+  const lines = ctx.sweepReportText(report).split('\n');
+  assert.deepEqual(lines.filter((line) => line.startsWith('APIs:')), [
+    'APIs: ' + route + ' (resposta ilegível)',
+    'APIs: nenhuma resposta capturada'
+  ]);
 });
 
 test('a start request cannot report another active sweep as success', async () => {
