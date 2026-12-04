@@ -122,7 +122,8 @@ Na resposta de busca, o contador do card só preenche o mensal se tiver
 rótulo explícito de mês. Sem esse rótulo, só pode preencher o acumulado.
 O diagnóstico mostra os campos de vendas da resposta para o item rastreado.
 Valores com vírgula e sufixo `mil`/`k` são lidos em pt-BR (`1,2 mil` = 1.200);
-contagens com `+` são exibidas no diagnóstico, mas não gravadas como exatas.
+contagens explicitamente mensais com `+` ficam em `sold_30_days_floor`
+(ex.: `1mil+` = pelo menos 1.000), sem preencher `sold_30_days`.
 
 ```bash
 cd apps/web-dashboard

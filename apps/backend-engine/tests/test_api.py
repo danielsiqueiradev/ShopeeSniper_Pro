@@ -209,6 +209,27 @@ def test_ingest_keeps_monthly_and_lifetime_sales_separate(route, fields, monthly
     assert snap["historical_sold"] == lifetime
 
 
+@pytest.mark.parametrize(
+    "fields, expected",
+    [
+        ({"sold_30_days_floor": 1000}, (None, 1000)),
+        ({}, (None, None)),
+        ({"sold_30_days_floor": -1}, (None, None)),
+        ({"sold_30_days_floor": 1.5}, (None, None)),
+        ({"sold_30_days_floor": 1000, "sold_30_days": 224}, (224, None)),
+        ({"sold_30_days_floor": 1000, "sold": 0}, (0, None)),
+    ],
+)
+def test_ingest_monthly_floor_is_not_an_exact_count(fields, expected):
+    r = client.post("/ingest/payload", headers=BACKEND_HEADERS, json={
+        "route": "overlay/normalized-items",
+        "payload": {"items": [{"itemid": 123, **fields}]},
+    })
+    assert r.status_code == 200
+    snap = r.json()["snapshots"][0]
+    assert (snap["sold_30_days"], snap["sold_30_days_floor"]) == expected
+
+
 def test_official_orders_503_without_credentials():
     r = client.get("/official/orders?time_from=1&time_to=2", headers=BACKEND_HEADERS)
     assert r.status_code == 503

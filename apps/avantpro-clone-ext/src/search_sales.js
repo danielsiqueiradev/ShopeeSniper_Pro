@@ -12,13 +12,13 @@ function searchSaleValue(value) {
   return text && SEARCH_SALE_TEXT.test(text) ? text : null;
 }
 
-function searchSaleCount(value) {
-  if (Number.isSafeInteger(value)) return value;
+function searchSaleCount(value, floor = false) {
+  if (Number.isSafeInteger(value)) return floor ? null : value;
   const [, integer, fraction = '', unit, plus] = value.match(SEARCH_SALE_TEXT);
-  if (!integer || plus || (fraction && (!unit || fraction.length > 3))) return null;
+  if (!integer || Boolean(plus) !== floor || (fraction && (!unit || fraction.length > 3))) return null;
   const count = Number(integer.replace(/\./g, '')) * (unit ? 1000 : 1) +
     (fraction ? Number(fraction.padEnd(3, '0')) : 0);
-  return Number.isSafeInteger(count) ? count : null;
+  return Number.isSafeInteger(count) && (!floor || count <= 2147483647) ? count : null;
 }
 
 function cleanSearchSaleFields(fields) {
@@ -37,7 +37,7 @@ function searchCardItem(entry, isPdpShape, diagnostics = false) {
   const item = [entry?.item_basic, entry?.item_data, entry].find(hasId);
   if (!item) return null;
   const fields = {};
-  let monthly = null, historical = null;
+  let monthly = null, floor = null, historical = null;
   function read(path, block) {
     if (block === undefined) return;
     const values = block && typeof block === 'object'
@@ -50,21 +50,35 @@ function searchCardItem(entry, isPdpShape, diagnostics = false) {
       if (value !== null || !Object.hasOwn(fields, field)) fields[field] = value;
       return [key, value];
     }).filter(([, value]) => value !== null);
-    const labeled = safe.filter(([, value]) => typeof value === 'string' && SEARCH_SALE_MONTH.test(value));
-    if (labeled.length) {
-      const exact = labeled.map(([, value]) => searchSaleCount(value)).find((count) => count !== null);
-      if (exact !== undefined) monthly ??= exact;
-      else if (labeled.every(([, value]) => !/\d/.test(value))) {
-        const paired = safe.find(([key, value]) =>
-          ['display_sold_count', 'display_sold_count_text', 'count', 'value', 'text'].includes(key) &&
-          searchSaleCount(value) !== null);
-        if (paired) monthly ??= searchSaleCount(paired[1]);
+    const isMonthly = (value) => typeof value === 'string' && SEARCH_SALE_MONTH.test(value);
+    const readCounter = (counter) => {
+      const text = counter.filter((value) => typeof value === 'string');
+      const labeled = text.filter(isMonthly);
+      const hasStandaloneLabel = labeled.some((value) => !/\d/.test(value));
+      if (text.some((value) => value.includes('+'))) {
+        for (const value of text) {
+          if (hasStandaloneLabel || isMonthly(value)) floor ??= searchSaleCount(value, true);
+        }
+        return;
       }
-    }
-    for (const [key, value] of safe) {
-      if (typeof value === 'string' && SEARCH_SALE_MONTH.test(value)) continue;
-      if (labeled.length && ['', 'display_sold_count', 'display_sold_count_text', 'count', 'value', 'text'].includes(key)) continue;
-      historical ??= searchSaleCount(value);
+      if (labeled.length) {
+        for (const value of labeled) monthly ??= searchSaleCount(value);
+        if (hasStandaloneLabel) {
+          for (const value of counter) monthly ??= searchSaleCount(value);
+        }
+      } else {
+        for (const value of counter) historical ??= searchSaleCount(value);
+      }
+    };
+    readCounter(safe.filter(([key]) => !key.startsWith('historical_')).map(([, value]) => value));
+
+    const historyText = safe.find(([key]) => key === 'historical_sold_count_text')?.[1];
+    const historyCount = safe.find(([key]) => key === 'historical_sold_count')?.[1];
+    if (isMonthly(historyText)) {
+      readCounter([historyText]);
+      if (historyCount !== undefined) historical ??= searchSaleCount(historyCount);
+    } else {
+      readCounter([historyText, historyCount].filter((value) => value !== undefined));
     }
   }
   for (const owner of new Set([item, entry])) {
@@ -72,14 +86,18 @@ function searchCardItem(entry, isPdpShape, diagnostics = false) {
     read(SEARCH_SALE_BLOCKS[1], owner.item_card_display_sold_count);
   }
   const result = { ...item };
-  if (result.sold_30_days == null && result.sold == null && monthly !== null) result.sold_30_days = monthly;
-  if (result.historical_sold == null && historical !== null) {
-    if (result.sold != null && isPdpShape(result)) result.historical_sold = result.sold;
-    else {
-      if (result.sold_30_days == null && result.sold != null) result.sold_30_days = result.sold;
-      result.historical_sold = historical;
-    }
+  let sold = result.sold;
+  if (sold != null && result.historical_sold != null && sold >= result.historical_sold * 0.9) {
+    sold = null;
+  } else if (sold != null && result.historical_sold == null && isPdpShape(result)) {
+    result.historical_sold = sold;
+    sold = null;
   }
+  if (result.sold != null && sold === null) result.sold = null;
+  if (result.sold_30_days == null && (sold != null || monthly != null)) result.sold_30_days = sold ?? monthly;
+  if (result.historical_sold == null && historical != null) result.historical_sold = historical;
+  if (result.sold_30_days == null && floor !== null) result.sold_30_days_floor = floor;
+  else if (result.sold_30_days != null) delete result.sold_30_days_floor;
   if (diagnostics) result.searchSalesFields = fields;
   return result;
 }

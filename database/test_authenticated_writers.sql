@@ -1,10 +1,6 @@
--- PostgreSQL 15+ descartável com 015, auth.uid(), auth.users e roles Supabase.
+-- PostgreSQL 15+ descartável com as migrations, auth.uid(), auth.users e roles Supabase.
 \set ON_ERROR_STOP on
 BEGIN;
-
-\ir migrations/003_tracked_items.sql
-\ir migrations/007_item_costs.sql
-\ir migrations/012_bot_reports.sql
 
 INSERT INTO auth.users (id, email)
 SELECT md5(name)::uuid, name || '@example.com'
@@ -21,8 +17,6 @@ INSERT INTO public.tracked_items (item_id, name)
 SELECT id, 'original' FROM generate_series(990000001, 990000009) id;
 INSERT INTO public.item_costs (item_id, unit_cost)
 SELECT id, 1 FROM generate_series(990000001, 990000009) id;
-
-\ir migrations/013_fix_ingest_batch.sql
 
 SET LOCAL SESSION AUTHORIZATION authenticator;
 
@@ -115,11 +109,34 @@ BEGIN
 
         BEGIN
             IF (public.ingest_shopee_batch(jsonb_build_object('items',
-                jsonb_build_array(jsonb_build_object('itemid', sample_id, 'price', 1000000))
+                jsonb_build_array(jsonb_build_object(
+                    'itemid', sample_id, 'price', 1000000, 'sold_30_days_floor', 1000))
             )) ->> 'snapshots_upserted')::INTEGER IS DISTINCT FROM 1 THEN
                 RAISE EXCEPTION '% não gravou snapshot via RPC', writer;
             END IF;
             IF NOT can_ingest THEN RAISE EXCEPTION '% pôde chamar o RPC', writer; END IF;
+            IF NOT EXISTS (SELECT 1 FROM public.product_daily_snapshots
+                WHERE item_id = sample_id AND snapshot_date = CURRENT_DATE
+                    AND sold_30_days_floor = 1000 AND sold_30_days IS NULL) THEN
+                RAISE EXCEPTION '% não gravou o piso separado do valor exato', writer;
+            END IF;
+            PERFORM public.ingest_shopee_batch(jsonb_build_object('items',
+                jsonb_build_array(jsonb_build_object('itemid', sample_id))));
+            IF NOT EXISTS (SELECT 1 FROM public.product_daily_snapshots
+                WHERE item_id = sample_id AND snapshot_date = CURRENT_DATE
+                    AND sold_30_days_floor = 1000 AND sold_30_days IS NULL) THEN
+                RAISE EXCEPTION '% apagou o piso em captura parcial', writer;
+            END IF;
+            PERFORM public.ingest_shopee_batch(jsonb_build_object('items',
+                jsonb_build_array(jsonb_build_object(
+                    'itemid', sample_id, 'sold_30_days', 224, 'sold_30_days_floor', 500))));
+            PERFORM public.ingest_shopee_batch(jsonb_build_object('items',
+                jsonb_build_array(jsonb_build_object('itemid', sample_id, 'sold_30_days_floor', 500))));
+            IF NOT EXISTS (SELECT 1 FROM public.product_daily_snapshots
+                WHERE item_id = sample_id AND snapshot_date = CURRENT_DATE
+                    AND sold_30_days_floor IS NULL AND sold_30_days = 224) THEN
+                RAISE EXCEPTION '% guardou piso junto do valor exato', writer;
+            END IF;
         EXCEPTION WHEN insufficient_privilege THEN IF can_ingest THEN RAISE; END IF;
         END;
         BEGIN
@@ -140,6 +157,17 @@ END $$;
 
 SET LOCAL ROLE service_role;
 SELECT public.ingest_shopee_batch('{"items":[]}');
+RESET SESSION AUTHORIZATION;
+
+DO $$
+BEGIN
+    BEGIN
+        INSERT INTO public.product_daily_snapshots (item_id, sold_30_days_floor)
+        VALUES (990000019, -1);
+        RAISE EXCEPTION 'Piso negativo aceito';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END $$;
 
 ROLLBACK;
-\echo 'Authenticated writer smoke test passed (6 mapped identities, unmapped/no UID, anon and service role)'
+\echo 'Authenticated writer smoke test passed (identity gate, monthly floor, anon and service role)'

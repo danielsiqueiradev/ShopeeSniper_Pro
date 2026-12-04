@@ -120,6 +120,38 @@ test('shop search RPC reads only qualified card counts as monthly and preserves 
   ]);
 });
 
+test('shop search sends monthly floors separately to the RPC and the backend', async () => {
+  const browser = fixture(async () => ok([]));
+  const samples = [
+    ['1mil+ Vendido/Mês', null, 1000],
+    ['10mil+ Vendido/Mês', null, 10000],
+    ['1,2mil+ Vendido/Mês', null, 1200],
+    ['500+ Vendido/Mês', null, 500],
+    ['224 Vendido/Mês', 224, null],
+    ['500+', null, null],
+    [undefined, null, null],
+    [{ count: 1001, text: '1mil+', label: 'mês' }, null, 1000],
+    [{ value: 1001, text: '1mil+' }, null, null],
+    [{ value: 1001, text: '1mil+ Vendido/Mês' }, null, 1000],
+    ['10mil+ Vendido/Mês', 17, null, { sold: 17 }],
+    ['1mil+ Vendido/Mês', 0, null, { sold_30_days: 0 }],
+    ['2147483648+ Vendido/Mês', null, null]
+  ];
+  await browser.message({
+    type: 'SSP_INGEST', route: '/api/v4/search/search_items',
+    payload: { data: { items: samples.map(([sold_count, , , structured], index) => ({
+      item_basic: {}, item_data: { itemid: index + 1, shopid: 7, ...structured },
+      item_card_displayed_asset: { sold_count }
+    })) } }
+  });
+  const [backend, rpc] = browser.requests.map(({ init }) => JSON.parse(init.body).payload);
+  for (const items of [backend.data.items, rpc.items]) {
+    assert.deepEqual(items.map((i) => [i.sold_30_days ?? null, i.sold_30_days_floor ?? null]),
+      samples.map(([, exact, floor]) => [exact, floor]));
+    assert.equal(items[8].historical_sold ?? null, null);
+  }
+});
+
 test('PDP stats fill only missing lifetime sales from the latest snapshot with a count', async () => {
   const latest = { snapshot_date: '2026-12-02', price: 20, stock: 5, sold_30_days: 3, historical_sold: null };
   const older = { snapshot_date: '2026-12-01', price: 18, stock: 10, sold_30_days: 2, historical_sold: 40 };
