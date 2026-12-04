@@ -241,6 +241,75 @@ test('shop search sends monthly floors separately to the RPC and the backend', a
   }
 });
 
+test('explicit historical card counts win over display counts and unqualified plus text', async () => {
+  const browser = fixture(async () => ok([]));
+  const wrap = (id, block, display) => ({
+    item_data: { itemid: id, shopid: 7 },
+    item_card_display_sold_count: block,
+    item_card_displayed_asset: { sold_count: display }
+  });
+  await browser.message({
+    type: 'SSP_INGEST', route: '/api/v4/search/search_items',
+    payload: { data: { items: [
+      wrap(1, { historical_sold_count: 4453, historical_sold_count_text: '224 Vendido/Mês', display_sold_count: 224 }),
+      wrap(2, { historical_sold_count: 4453, historical_sold_count_text: '1mil+' }, '42 vendidos'),
+      wrap(3, { historical_sold_count: 0, display_sold_count: 42 }),
+      wrap(4, { historical_sold_count_text: '1mil+' }),
+      wrap(5, { historical_sold_count: 4453, historical_sold_count_text: '1mil+ Vendido/Mês' })
+    ] } }
+  });
+  const [backend, rpc] = browser.requests.map(({ init }) => JSON.parse(init.body).payload);
+  for (const items of [backend.data.items, rpc.items]) {
+    assert.deepEqual(items.map((i) => [
+      i.sold_30_days ?? null, i.historical_sold ?? null, i.sold_30_days_floor ?? null
+    ]), [
+      [224, 4453, null], [null, 4453, null], [null, 0, null], [null, null, null], [null, 4453, 1000]
+    ]);
+  }
+});
+
+test('an explicitly labeled exact count wins over a plus label in the same counter', async () => {
+  const browser = fixture(async () => ok([]));
+  await browser.message({
+    type: 'SSP_INGEST', route: '/api/v4/search/search_items',
+    payload: { data: { items: [
+      {
+        item_data: { itemid: 1, shopid: 7 },
+        item_card_display_sold_count: {
+          historical_sold_count_text: '1mil+ Vendido/Mês',
+          historical_sold_count: '1.234 Vendido/Mês'
+        }
+      },
+      {
+        item_data: { itemid: 2, shopid: 7 },
+        item_card_displayed_asset: { sold_count: { text: '+', count: '224/mês' } }
+      }
+    ] } }
+  });
+  const rpc = browser.requests.find(({ url }) => url.endsWith('/ingest_shopee_batch'));
+  assert.deepEqual(JSON.parse(rpc.init.body).payload.items.map((item) =>
+    [item.sold_30_days, item.sold_30_days_floor]), [[1234, null], [224, null]]);
+});
+
+test('a zero lifetime count preserves structured monthly sales in search and overlay ingest', async () => {
+  const browser = fixture(async () => ok([]));
+  const items = [30, 0, undefined].map((sold, index) => ({
+    itemid: index + 1, shopid: 7, historical_sold: 0, sold
+  }));
+  await browser.message({
+    type: 'SSP_INGEST', route: '/api/v4/search/search_items',
+    payload: { data: { items: items.map((item_basic) => ({ item_basic })) } }
+  });
+  await browser.message({ type: 'SSP_INGEST_ITEMS', items });
+  assert.equal(browser.requests.length, 4);
+  for (const { init } of browser.requests) {
+    const { payload } = JSON.parse(init.body);
+    assert.deepEqual((payload.data || payload).items.map((i) => [
+      i.sold_30_days ?? null, i.historical_sold
+    ]), [[30, 0], [0, 0], [null, 0]]);
+  }
+});
+
 test('PDP stats fill only missing lifetime sales from the latest snapshot with a count', async () => {
   const latest = { snapshot_date: '2026-12-02', price: 20, stock: 5, sold_30_days: 3, historical_sold: null };
   const older = { snapshot_date: '2026-12-01', price: 18, stock: 10, sold_30_days: 2, historical_sold: 40 };

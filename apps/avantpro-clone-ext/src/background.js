@@ -435,7 +435,7 @@ function isPdpShape(i) {
 function soldFields(i) {
   var sold = scalar(i.sold, 0), s30 = scalar(i.sold_30_days, 0),
       hist = scalar(i.historical_sold, 0);
-  if (sold != null && hist != null && sold >= hist * 0.9) {
+  if (sold != null && hist > 0 && sold >= hist * 0.9) {
     sold = null;                    // sold era o acumulado duplicado
   } else if (sold != null && hist == null && isPdpShape(i)) {
     hist = sold; sold = null;       // PDP sem campo explícito
