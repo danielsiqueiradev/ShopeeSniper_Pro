@@ -8,7 +8,7 @@ const interceptor = readFileSync(path.join(__dirname, '../src/interceptor.js'), 
 const api = 'https://fixture.invalid/api/v4/item/get';
 const page = 'https://fixture.invalid/page';
 
-function fixture(hash, status = 200) {
+function fixture(hash, status = 200, location = { hash, pathname: '/shop/7/search', search: '?sortBy=sales' }) {
   const messages = [], responses = [], calls = [];
   let receive;
   class XMLHttpRequest {
@@ -36,7 +36,7 @@ function fixture(hash, status = 200) {
     },
     localStorage: { removeItem() {} },
     setInterval() {},
-    location: { hash, pathname: '/shop/7/search', search: '?sortBy=sales' },
+    location,
     addEventListener(type, handler) { if (type === 'message') receive = handler; },
     postMessage: (msg) => messages.push(msg)
   };
@@ -200,4 +200,22 @@ test('a sweep reports an API fetch whose successful response is not JSON', async
   assert.equal(unreadable[0].route, '/api/v4/item/get');
   assert.equal(unreadable[0].payload, null);
   assert.equal(unreadable[0].httpError, undefined);
+});
+
+test('a hashless storefront buffers its early API diagnostics until the overlay is ready', () => {
+  const location = new URL('https://fixture.invalid/search?sortBy=sales&shop=7');
+  const browser = fixture(undefined, 200, location);
+  const xhr = new browser.XMLHttpRequest();
+  xhr.open('GET', '/api/v4/shop/search_items');
+  xhr.status = 200;
+  xhr.responseText = '{"data":{"items":[]}}';
+  xhr.send();
+  assert.equal(browser.messages.length, 0);
+  browser.ready();
+  assert.equal(browser.messages.length, 1);
+  assert.equal(browser.messages[0].listingResult, 'empty');
+  assert.equal(browser.messages[0].diagnosticOnly, true);
+  location.pathname = '/buyer/login';
+  xhr.send();
+  assert.equal(browser.messages.length, 1);
 });

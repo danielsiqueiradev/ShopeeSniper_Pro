@@ -16,7 +16,7 @@ test('the HTML harvest converts both item and model prices before queuing', () =
   };
   let queued;
   const ctx = {
-    sweepUrl: null,
+    isCurrentShopSweep: () => false,
     document: { querySelectorAll: () => [{ textContent: JSON.stringify({ item }) }] },
     extractItems: (data) => [data.item],
     items: new Map(),

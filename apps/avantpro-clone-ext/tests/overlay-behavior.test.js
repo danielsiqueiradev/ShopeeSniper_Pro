@@ -11,7 +11,7 @@ const overlay = source.replace(/\}\)\(\);\s*$/, `
 })();`);
 const product = (id) => 'https://fixture.invalid/product/1/' + id;
 
-function fixture(paused = false, href = product(2), scripts = []) {
+function fixture(paused = false, href = product(2), scripts = [], sweepContext) {
   let receive, reply, drawer, csv, flush;
   const messages = [], initial = [], posted = [], fields = new Map(), scrolls = [], intervals = new Map();
   const links = [{ href: product(2), innerText: '10mil+ Vendidos' }], pdpSold = [];
@@ -41,7 +41,10 @@ function fixture(paused = false, href = product(2), scripts = []) {
     },
     chrome: { runtime: {
       onMessage: { addListener: (fn) => { reply = fn; } },
-      sendMessage: (msg) => messages.push(msg)
+      sendMessage: (msg, cb) => {
+        messages.push(msg);
+        if (msg.type === 'SSP_SWEEP_CONTEXT') sweepContext?.(cb);
+      }
     } },
     MutationObserver: class { observe() {} },
     setInterval(fn, delay) {
@@ -132,6 +135,41 @@ test('manual shop searches, product sweeps and verification pages do not auto-sc
   const browser = fixture(false, shopSearch + '#ssp-sweep');
   browser.intervals.get(900)();
   browser.location.pathname = '/verify/traffic';
+  browser.intervals.get(900)();
+  assert.deepEqual(browser.scrolls, [100]);
+  assert.equal(browser.intervals.has(900), false);
+});
+
+test('a same-shop navigation to /search keeps an active scroll and diagnostics', () => {
+  const browser = fixture(false, shopSearch + '#ssp-sweep');
+  browser.location.pathname = '/search';
+  browser.location.search = '?sortBy=sales&shop=1';
+  browser.location.hash = '';
+  browser.intervals.get(900)();
+  assert.deepEqual(browser.scrolls, [100]);
+  browser.observe(null, 90309999);
+  assert.equal(browser.messages[0].route, '/api/test');
+  browser.location.search += '&extra=1';
+  browser.intervals.get(900)();
+  assert.equal(browser.intervals.has(900), false);
+  assert.deepEqual(browser.scrolls, [100]);
+});
+
+test('a hashless storefront starts only after a same-shop worker authorization', () => {
+  const url = 'https://fixture.invalid/search?shop=1&sortBy=sales';
+  const manual = fixture(false, url, [], (respond) => respond({ shopId: null }));
+  assert.equal(manual.initial[0].type, 'SSP_TRACK_LIST');
+  assert.ok(manual.initial.some((msg) => msg.type === 'SSP_SWEEP_CONTEXT'));
+  assert.equal(manual.intervals.has(900), false);
+  assert.equal(manual.posted.length, 0);
+
+  let authorize;
+  const browser = fixture(false, url, [], (respond) => { authorize = respond; });
+  assert.equal(browser.intervals.has(900), false);
+  authorize({ shopId: '1' });
+  assert.equal(browser.posted[0].source, 'SSP_SWEEP_READY');
+  browser.intervals.get(900)();
+  browser.location.pathname = '/buyer/login';
   browser.intervals.get(900)();
   assert.deepEqual(browser.scrolls, [100]);
   assert.equal(browser.intervals.has(900), false);

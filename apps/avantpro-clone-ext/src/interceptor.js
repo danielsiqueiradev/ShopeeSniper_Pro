@@ -108,16 +108,32 @@
     return false;
   }
 
-  var sweepPage = window.location;
-  var searchSweep = sweepPage?.hash === '#ssp-sweep' &&
-    /^\/shop\/[1-9]\d*\/search$/.test(sweepPage.pathname) &&
-    sweepPage.search === '?sortBy=sales';
-  var sweepBacklog = searchSweep ? [] : null;
+  function sweepPageShop(page) {
+    if (!page || (page.hash && page.hash !== '#ssp-sweep')) return null;
+    if (page.pathname === '/search') {
+      var match = page.search.match(/^(?:\?shop=([1-9]\d*)&sortBy=sales|\?sortBy=sales&shop=([1-9]\d*))$/);
+      return match ? match[1] || match[2] : null;
+    }
+    if (page.hash === '#ssp-sweep' && page.search === '?sortBy=sales') {
+      return page.pathname.match(/^\/shop\/([1-9]\d*)\/search$/)?.[1] || null;
+    }
+    return null;
+  }
+
+  var sweepShop = sweepPageShop(window.location);
+  var sweepBacklog = sweepShop ? [] : null;
+  var sweepReady = Boolean(sweepShop && window.location.pathname !== '/search');
+  function isCurrentShopSweep() {
+    return Boolean(sweepShop && sweepPageShop(window.location) === sweepShop);
+  }
+
   if (sweepBacklog) {
     window.addEventListener('message', function (ev) {
-      if (ev.source !== window || ev.data?.source !== 'SSP_SWEEP_READY' || !sweepBacklog) return;
+      if (ev.source !== window || ev.data?.source !== 'SSP_SWEEP_READY' ||
+          !sweepBacklog || !isCurrentShopSweep()) return;
       var queued = sweepBacklog;
       sweepBacklog = null;
+      sweepReady = true;
       queued.forEach(function (event) { window.postMessage(event, '*'); });
     });
   }
@@ -140,14 +156,15 @@
         route: route,
         payload: payload,
         error: error,
-        httpError: searchSweep && status >= 400 && status <= 599 ? status : undefined,
+        httpError: isCurrentShopSweep() && status >= 400 && status <= 599 ? status : undefined,
         listingResult: listingResult,
         unreadable: unreadable,
         captured_at: Date.now() / 1000
       };
-      if (sweepBacklog) {
+      if (sweepBacklog && isCurrentShopSweep()) {
         if (sweepBacklog.length === 32) sweepBacklog.shift();
         sweepBacklog.push(Object.assign({ diagnosticOnly: true }, event));
+        if (!sweepReady && !payload) return;
       }
       window.postMessage(event, '*');
       console.log('[ShopeeSniper]', route);
@@ -156,6 +173,7 @@
 
   function handleJson(route, json, status) {
     try {
+      var searchSweep = isCurrentShopSweep();
       var error = searchSweep ? Number(json?.error) : 0;
       var listingResult = searchSweep && !error && status >= 200 && status < 300
         ? shopListingResult(route, json) : undefined;
@@ -170,7 +188,7 @@
   }
 
   function reportUnreadableResponse(route, status) {
-    if (searchSweep) emit(route, null, undefined, status, undefined, true);
+    if (isCurrentShopSweep()) emit(route, null, undefined, status, undefined, true);
   }
 
   // ---------- fetch ----------
