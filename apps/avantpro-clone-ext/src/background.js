@@ -392,9 +392,9 @@ restoreSweepAlarm();
 // backend FastAPI é opcional (Supabase direto basta). Quando offline,
 // pausa 60s entre sondas — evita spam de "Failed to fetch" na Network
 let backendDownUntil = 0;
-async function postBackend(body) {
+async function postBackend(body, config) {
   if (Date.now() < backendDownUntil) return;
-  const c = await cfg();
+  const c = config || await cfg();
   const headers = { 'Content-Type': 'application/json' };
   if (c.backendApiKey) headers['X-API-Key'] = c.backendApiKey;
   try {
@@ -418,26 +418,12 @@ async function ingest(route, payload) {
       backendPayload = payload.data ? { ...payload, data: normalized } : normalized;
     }
   }
-  // 1) backend FastAPI (normaliza + opcionalmente empurra pro Supabase)
-  await postBackend({
+  const backend = postBackend({
     route, payload: backendPayload,
     captured_at: Date.now() / 1000
-  });
-
-  // 2) Supabase direto (se configurado)
-  if (c.supabaseUrl && c.supabaseKey) {
-    const items = extractForRpc(payload, route);
-    if (!items.length) return;
-    await fetch(`${c.supabaseUrl}/rest/v1/rpc/ingest_shopee_batch`, {
-      method: 'POST',
-      headers: {
-        'apikey': c.supabaseKey,
-        'Authorization': `Bearer ${c.supabaseKey}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ payload: { items } })
-    }).catch(() => {});
-  }
+  }, c);
+  const items = c.supabaseUrl && c.supabaseKey ? extractForRpc(payload, route) : [];
+  await Promise.all([backend, writeSnapshots(c, items)]);
 }
 
 // PDP (item/get, pdp/get_pc) traz `sold` = acumulado total; listagens
@@ -527,32 +513,29 @@ async function ingestItems(items) {
 
   console.log(`[ShopeeSniper BG] ingest de ${mapped.length} itens`);
 
-  // 1) backend FastAPI (normaliza + empurra pro Supabase via RPC)
-  await postBackend({
+  const backend = postBackend({
     route: 'overlay/normalized-items',
     payload: { items: mapped },
     captured_at: Date.now() / 1000
-  });
+  }, c);
+  await Promise.all([backend, writeSnapshots(c, mapped)]);
+}
 
-  // 2) Supabase direto (se configurado)
-  if (c.supabaseUrl && c.supabaseKey) {
-    try {
-      const r = await fetch(`${c.supabaseUrl}/rest/v1/rpc/ingest_shopee_batch`, {
-        method: 'POST',
-        headers: {
-          'apikey': c.supabaseKey,
-          'Authorization': `Bearer ${c.supabaseKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ payload: { items: mapped } })
-      });
-      if (!r.ok) console.log(`[ShopeeSniper BG] supabase RPC → ${r.status}:`, (await r.text()).slice(0, 200));
-      else console.log('[ShopeeSniper BG] supabase RPC → ok');
-    } catch (e) {
-      console.log('[ShopeeSniper BG] supabase RPC falhou:', String(e).slice(0, 120));
-    }
-  } else {
-    console.log('[ShopeeSniper BG] supabaseUrl/supabaseKey não configurados');
+async function writeSnapshots(c, items) {
+  if (!c.supabaseUrl || !c.supabaseKey || !items.length) return;
+  try {
+    const r = await fetch(`${c.supabaseUrl}/rest/v1/rpc/ingest_shopee_batch`, {
+      method: 'POST',
+      headers: {
+        'apikey': c.supabaseKey,
+        'Authorization': `Bearer ${c.supabaseKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ payload: { items } })
+    });
+    if (!r.ok) console.warn(`[ShopeeSniper BG] supabase RPC → ${r.status}`);
+  } catch (e) {
+    console.warn('[ShopeeSniper BG] supabase RPC falhou');
   }
 }
 
