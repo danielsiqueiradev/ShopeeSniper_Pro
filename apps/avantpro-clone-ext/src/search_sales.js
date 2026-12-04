@@ -37,7 +37,7 @@ function searchCardItem(entry, isPdpShape, diagnostics = false) {
   const item = [entry?.item_basic, entry?.item_data, entry].find(hasId);
   if (!item) return null;
   const fields = {};
-  let monthly = null, floor = null, historical = null;
+  let monthly = null, floor = null, historical = null, explicitHistorical = null;
   function read(path, block) {
     if (block === undefined) return;
     const values = block && typeof block === 'object'
@@ -74,12 +74,11 @@ function searchCardItem(entry, isPdpShape, diagnostics = false) {
 
     const historyText = safe.find(([key]) => key === 'historical_sold_count_text')?.[1];
     const historyCount = safe.find(([key]) => key === 'historical_sold_count')?.[1];
-    if (isMonthly(historyText)) {
-      readCounter([historyText]);
-      if (historyCount !== undefined) historical ??= searchSaleCount(historyCount);
-    } else {
-      readCounter([historyText, historyCount].filter((value) => value !== undefined));
+    if (historyCount !== undefined && !isMonthly(historyCount)) {
+      explicitHistorical ??= searchSaleCount(historyCount);
     }
+    readCounter([historyText, isMonthly(historyCount) ? historyCount : undefined]
+      .filter((value) => value !== undefined));
   }
   for (const owner of new Set([item, entry])) {
     read(SEARCH_SALE_BLOCKS[0], owner.item_card_displayed_asset?.sold_count);
@@ -87,7 +86,7 @@ function searchCardItem(entry, isPdpShape, diagnostics = false) {
   }
   const result = { ...item };
   let sold = result.sold;
-  if (sold != null && result.historical_sold != null && sold >= result.historical_sold * 0.9) {
+  if (sold != null && result.historical_sold > 0 && sold >= result.historical_sold * 0.9) {
     sold = null;
   } else if (sold != null && result.historical_sold == null && isPdpShape(result)) {
     result.historical_sold = sold;
@@ -95,7 +94,8 @@ function searchCardItem(entry, isPdpShape, diagnostics = false) {
   }
   if (result.sold != null && sold === null) result.sold = null;
   if (result.sold_30_days == null && (sold != null || monthly != null)) result.sold_30_days = sold ?? monthly;
-  if (result.historical_sold == null && historical != null) result.historical_sold = historical;
+  const lifetime = explicitHistorical ?? historical;
+  if (result.historical_sold == null && lifetime != null) result.historical_sold = lifetime;
   if (result.sold_30_days == null && floor !== null) result.sold_30_days_floor = floor;
   else if (result.sold_30_days != null) delete result.sold_30_days_floor;
   if (diagnostics) result.searchSalesFields = fields;

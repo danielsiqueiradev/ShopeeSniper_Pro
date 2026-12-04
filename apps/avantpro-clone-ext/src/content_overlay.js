@@ -174,7 +174,7 @@
     if (it.sold == null) return;
     if (it.historical_sold != null) {
       // sold ≈ histórico → é o acumulado duplicado, não mês
-      if (it.sold >= it.historical_sold * 0.9) it.sold = null;
+      if (it.historical_sold > 0 && it.sold >= it.historical_sold * 0.9) it.sold = null;
     } else if (isPdpShape(it)) {
       it.historical_sold = it.sold;
       it.sold = null;
@@ -866,8 +866,16 @@
           normalizeEmbeddedPrices(it);
           normItem(it);
           if (observations) observations.push(sweepObservationItem(it));
-          if (!items.has(String(id))) items.set(String(id), it);
-          queueItem(items.get(String(id)));
+          var current = items.get(String(id));
+          var exact = it.sold_30_days ?? it.sold;
+          if (!current) {
+            current = it;
+            items.set(String(id), current);
+          } else if (current.sold_30_days_floor != null && exact != null) {
+            current.sold_30_days = exact;
+            delete current.sold_30_days_floor;
+          }
+          queueItem(current);
           found++;
         });
       } catch (e) { /* script não é JSON puro — pula */ }

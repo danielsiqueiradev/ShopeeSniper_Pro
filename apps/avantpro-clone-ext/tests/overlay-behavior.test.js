@@ -156,6 +156,29 @@ test('an early search floor survives an HTML reread and yields to a later exact 
   assert.equal(ingested().sold_30_days_floor, undefined);
 });
 
+test('exact sales from late HTML replace a queued monthly floor, including zero', () => {
+  const scripts = [];
+  const browser = fixture(false, shopSearch + '#ssp-sweep', scripts);
+  browser.observe({ data: { items: [2, 3].map((itemid) => ({
+    item_data: { itemid, shopid: 1 },
+    item_card_displayed_asset: { sold_count: { text: '1mil+ Vendido/Mês' } }
+  })) } }, undefined, undefined, 'items', undefined,
+  { route: '/api/v4/search/search_items', diagnosticOnly: true });
+  browser.flush();
+  const batches = () => browser.messages.filter(({ type }) => type === 'SSP_INGEST_ITEMS');
+  assert.deepEqual(Array.from(batches()[0].items, (item) => item.sold_30_days_floor), [1000, 1000]);
+
+  scripts.push({ textContent: JSON.stringify({ data: { items: [
+    { itemid: 2, sold_30_days: 224, name: 'Produto com contagem mensal no HTML hidratado' },
+    { itemid: 3, sold: 0, historical_sold: 0, name: 'Produto sem vendas no HTML hidratado' }
+  ] } }) });
+  browser.intervals.get(10000)();
+  browser.flush();
+  assert.equal(batches().length, 2);
+  assert.deepEqual(Array.from(batches()[1].items, (item) =>
+    [item.sold_30_days, item.sold_30_days_floor]), [[224, undefined], [0, undefined]]);
+});
+
 test('structured monthly sales in the initial HTML are reported without any API response', () => {
   const script = JSON.stringify({ data: { items: [{
     itemid: 2, sold_30_days: 0, name: 'Produto com vendas de 30 dias no HTML inicial'
