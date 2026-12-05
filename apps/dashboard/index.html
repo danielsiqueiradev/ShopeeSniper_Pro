@@ -1002,18 +1002,26 @@
     banner.hidden = !message;
   }
 
+  function parseQuotePrice(input) {
+    var text = input.trim();
+    if (!text) return null;
+    text = text.replace(/^R\$\s*/, '');
+    if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(text)) text = text.replace(/\./g, '');
+    if (!/^\d{1,10}(?:[.,]\d{1,2})?$/.test(text)) return NaN;
+    return Number(text.replace(',', '.'));
+  }
+
   async function saveQuote(connection, id, status, priceInput) {
     if (connection !== S) return;
     var quote = state.supplierQuotes.find(function (q) { return String(q.id) === id; });
     if (!quote || !quote.status || pendingQuoteSaves.has(id) ||
         !Object.prototype.hasOwnProperty.call(PIPE_STAGES, status)) return;
     quoteError('');
-    var priceText = priceInput.trim();
-    if (priceText && !/^\d{1,10}(?:[.,]\d{1,2})?$/.test(priceText)) {
+    var price = parseQuotePrice(priceInput);
+    if (Number.isNaN(price)) {
       quoteError('Informe um preço unitário em reais, não negativo e com até duas casas decimais.');
       return;
     }
-    var price = priceText ? Number(priceText.replace(',', '.')) : null;
     var previousPrice = quote.unit_price == null ? null : Number(quote.unit_price);
     var changes = {};
     if (quote.status !== status) changes.status = status;

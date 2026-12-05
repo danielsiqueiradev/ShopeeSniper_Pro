@@ -364,6 +364,36 @@ test('saving one quote preserves unsaved fields in other supplier forms', async 
   assert.equal(rows[1].status, 'cotando');
 });
 
+test('supplier quote prices accept Brazilian currency and grouping as well as decimal dots', async () => {
+  const quote = { id: 1, supplier_name: 'Mega Toys', status: 'cotando', unit_price: null };
+  const writes = [];
+  const app = dashboard(async (url, opts) => {
+    if (!url.includes('/supplier_quotes?')) return Response.json([]);
+    if (opts.method === 'PATCH') {
+      const { unit_price } = JSON.parse(opts.body);
+      writes.push(unit_price);
+      quote.unit_price = unit_price;
+    }
+    return Response.json([quote]);
+  });
+  const price = { value: '' };
+  const form = { dataset: { quoteId: '1' }, elements: { status: { value: 'cotando' }, unit_price: price } };
+  app.quoteForms.push(form);
+  await app.load();
+  app.tabs[2].onclick();
+  for (const text of ['1.234,56', '1234,57', '1234.58', 'R$ 12,50', 'R$\u00a01.234,59', '1.234']) {
+    price.value = text;
+    await form.onsubmit({ preventDefault() {} });
+    assert.equal(app.node('#pipe-err').hidden, true);
+  }
+  for (const text of ['1.23,45', 'R$', '1.234.567.890.123,00']) {
+    price.value = text;
+    await form.onsubmit({ preventDefault() {} });
+    assert.match(app.node('#pipe-err').textContent, /preço unitário/);
+  }
+  assert.deepEqual(writes, [1234.56, 1234.57, 1234.58, 12.5, 1234.59, 1234]);
+});
+
 test('CSV export escapes formula prefixes, separators and line breaks without changing numbers', () => {
   const { csvCell } = dashboard();
   for (const prefix of ['=', '+', '-', '@', '\t', ' =']) {
