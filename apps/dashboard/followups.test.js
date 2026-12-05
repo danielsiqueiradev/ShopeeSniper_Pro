@@ -12,6 +12,7 @@ function dashboard(fetch) {
   const tabs = ['tracked', 'opps', 'pipe'].map((t) => ({
     dataset: { t }, classList: { add() {}, remove() {} }
   }));
+  const quoteForms = [];
   function node(selector) {
     if (!nodes.has(selector)) nodes.set(selector, { value: '' });
     return nodes.get(selector);
@@ -23,7 +24,8 @@ function dashboard(fetch) {
       fetch, setInterval() {}, setTimeout() {},
       document: {
         querySelector: node,
-        querySelectorAll: (selector) => selector === '.tab[data-t]' ? tabs : [],
+        querySelectorAll: (selector) => selector === '.tab[data-t]' ? tabs :
+          selector === '.pquote-actions' ? quoteForms : [],
         getElementById: (id) => node('#' + id)
       }
     }
@@ -31,7 +33,7 @@ function dashboard(fetch) {
   app.state.shops = {};
   app.state.skuCounts = {};
   node('#f-group').value = node('#o-group').value = 'none';
-  return { ...app, node, tabs };
+  return { ...app, node, tabs, quoteForms };
 }
 
 test('the full dashboard script parses', () => {
@@ -192,6 +194,68 @@ test('the Pipeline keeps tracked cards when the supplier quote migration is miss
   app.tabs[2].onclick();
   assert.match(app.node('#pipe').innerHTML, /Cotando<\/h4>.*data-ficha="1".*Item trackado.*ainda não configuradas/);
   assert.equal(app.node('#err').innerHTML, '');
+});
+
+test('saving a supplier quote moves only that supplier and persists on refresh', async () => {
+  const rows = [
+    { id: 1, product_name: 'Squishy', supplier_name: 'Mega Toys', status: 'cotando' },
+    { id: 2, product_name: 'Squishy', supplier_name: 'Innovo', status: 'cotando' }
+  ];
+  let writes = 0;
+  const app = dashboard(async (url, opts) => {
+    if (!url.includes('/supplier_quotes?')) return Response.json([]);
+    if (opts.method !== 'PATCH') return Response.json(rows);
+    writes++;
+    assert.equal(new URL(url).searchParams.get('id'), 'eq.1');
+    assert.equal(opts.headers.Prefer, 'return=representation');
+    assert.deepEqual(JSON.parse(opts.body), { status: 'teste' });
+    rows[0].status = 'teste';
+    return Response.json([{ id: 1, status: 'teste' }]);
+  });
+  const form = { dataset: { quoteId: '1' }, elements: { status: { value: 'teste' } } };
+  app.quoteForms.push(form);
+  await app.load();
+  app.tabs[2].onclick();
+  assert.match(app.node('#pipe').innerHTML, /data-quote-id="1".*value="cotando" selected/);
+  await form.onsubmit({ preventDefault() {} });
+  const pipe = app.node('#pipe');
+  const moved = /Cotando<\/h4>[^]*Innovo[^]*Teste<\/h4>[^]*Mega Toys[^]*value="teste" selected/;
+  assert.match(pipe.innerHTML, moved);
+  await app.node('#btn-refresh').onclick();
+  assert.match(pipe.innerHTML, moved);
+  assert.equal(writes, 1);
+});
+
+test('denied and empty quote updates leave the supplier in its original stage', async () => {
+  const responses = [Response.json({ code: '42501' }, { status: 403 }), Response.json([])];
+  const app = dashboard(async (url, opts) => {
+    if (!url.includes('/supplier_quotes?')) return Response.json([]);
+    if (opts.method === 'PATCH') return responses.shift();
+    return Response.json([{ id: 1, supplier_name: 'DM Toys', status: 'cotando' }]);
+  });
+  const form = { dataset: { quoteId: '1' }, elements: { status: { value: 'escalando' } } };
+  app.quoteForms.push(form);
+  await app.load();
+  app.tabs[2].onclick();
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.node('#pipe-err').textContent, /020_supplier_quote_status\.sql/);
+  assert.equal(app.node('#pipe-err').hidden, false);
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.node('#pipe-err').textContent, /A cotação não foi movida/);
+  assert.match(app.node('#pipe').innerHTML, /Cotando<\/h4>[^]*DM Toys[^]*value="cotando" selected[^]*Teste<\/h4>/);
+});
+
+test('before the status migration, quotes stay visible in Cotando with instructions', async () => {
+  const app = dashboard(async (url) => {
+    if (!url.includes('/supplier_quotes?')) return Response.json([]);
+    return new URL(url).searchParams.get('select').endsWith(',status')
+      ? Response.json({ code: '42703' }, { status: 400 })
+      : Response.json([{ id: 1, supplier_name: 'DM Toys' }]);
+  });
+  await app.load();
+  app.tabs[2].onclick();
+  assert.match(app.node('#pipe').innerHTML, /Cotando<\/h4>[^]*DM Toys[^]*020_supplier_quote_status\.sql/);
+  assert.doesNotMatch(app.node('#pipe').innerHTML, /pquote-actions/);
 });
 
 test('CSV export escapes formula prefixes, separators and line breaks without changing numbers', () => {

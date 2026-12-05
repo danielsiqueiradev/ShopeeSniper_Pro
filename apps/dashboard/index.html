@@ -113,7 +113,13 @@
   .pcard .muted, .pquote .muted { font-size:10px; }
   .pquote { overflow-wrap:anywhere; }
   .pquote ul { list-style:none; margin:6px 0 0; padding:0; }
-  .pquote li + li { margin-top:4px; }
+  .pquote li + li { margin-top:8px; }
+  .pquote-actions { display:flex; flex-wrap:wrap; gap:4px; margin-top:3px; }
+  .pquote-actions select, .pquote-actions button {
+    background:var(--panel); color:var(--txt); border:1px solid var(--line);
+    border-radius:4px; padding:3px 5px; font-size:11px; }
+  .pquote-actions button { cursor:pointer; }
+  .pquote-actions :disabled { opacity:.6; cursor:wait; }
 </style>
 </head>
 <body>
@@ -213,7 +219,8 @@
 
   <section id="sec-pipe" hidden>
     <p class="muted">O status dos itens trackados vem da ficha (📋 na lista).
-      Pedidos de cotação a fornecedores aparecem em Cotando mesmo sem item trackado.</p>
+      Para mover uma cotação, escolha o status do fornecedor e clique em Salvar.</p>
+    <div id="pipe-err" class="err" role="alert" hidden></div>
     <div class="pipe" id="pipe"></div>
   </section>
 
@@ -329,6 +336,7 @@
                         Object.assign({ headers: h }, opts));
     if (!r.ok) {
       var error = new Error('HTTP ' + r.status + ' em ' + path.split('?')[0]);
+      error.status = r.status;
       if (r.status === 400 || r.status === 404) {
         var detail = await r.json().catch(function () { return null; });
         error.code = detail && detail.code;
@@ -364,10 +372,21 @@
   }
 
   // ---------- carrega dados ----------
+  function missingQuoteStatus(e) {
+    return e.code === '42703' || e.code === 'PGRST204';
+  }
+
   async function loadSupplierQuotes() {
+    var fields = '/supplier_quotes?select=id,product_name,supplier_name,channel,notes';
+    var order = '&order=product_name.asc.nullslast,supplier_name.asc';
     try {
-      return { rows: await sb('/supplier_quotes?select=product_name,supplier_name,channel,notes' +
-                              '&order=product_name.asc.nullslast,supplier_name.asc'), notice: '' };
+      try {
+        return { rows: await sb(fields + ',status' + order), notice: '' };
+      } catch (e) {
+        if (!missingQuoteStatus(e)) throw e;
+        return { rows: await sb(fields + order),
+                 notice: 'Para mover cotações, aplique a migration 020_supplier_quote_status.sql.' };
+      }
     } catch (e) {
       return { rows: [], notice: e.code === 'PGRST205' || e.code === '42P01'
         ? 'Cotações de fornecedores ainda não configuradas.'
@@ -946,33 +965,84 @@
   }
 
   // ---------- pipeline ----------
-  function supplierQuoteCards() {
+  var PIPE_STAGES = { observando: '👁 Observando', cotando: '📋 Cotando',
+                      teste: '🧪 Teste', escalando: '🚀 Escalando', cortado: '✂️ Cortado' };
+  var pendingQuoteMoves = new Set();
+
+  function quoteStatusForm(q) {
+    if (!q.status) return '';
+    var pending = pendingQuoteMoves.has(String(q.id));
+    var options = Object.keys(PIPE_STAGES).map(function (status) {
+      return '<option value="' + status + '"' + (status === q.status ? ' selected' : '') +
+        '>' + PIPE_STAGES[status] + '</option>';
+    }).join('');
+    return '<form class="pquote-actions" data-quote-id="' + html(q.id) + '">' +
+      '<select name="status" aria-label="Status da cotação de ' + html(q.supplier_name) + '"' +
+      (pending ? ' disabled' : '') + '>' + options + '</select>' +
+      '<button type="submit"' + (pending ? ' disabled>Salvando…' : '>Salvar') + '</button></form>';
+  }
+
+  function quoteMoveError(message) {
+    var banner = $('#pipe-err');
+    banner.textContent = message;
+    banner.hidden = !message;
+  }
+
+  async function saveQuoteStatus(id, status) {
+    var quote = state.supplierQuotes.find(function (q) { return String(q.id) === id; });
+    if (!quote || !quote.status || quote.status === status || pendingQuoteMoves.has(id) ||
+        !Object.prototype.hasOwnProperty.call(PIPE_STAGES, status)) return;
+    quoteMoveError('');
+    pendingQuoteMoves.add(id);
+    renderPipeline();
+    try {
+      var updated = await sb('/supplier_quotes?id=eq.' + encodeURIComponent(id) + '&select=id,status', {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ status: status })
+      });
+      if (!updated || updated.length !== 1) {
+        quoteMoveError('A cotação não foi movida. Atualize o Pipeline e tente novamente.');
+        return;
+      }
+      state.supplierQuotes.forEach(function (q) {
+        if (String(q.id) === id) q.status = updated[0].status;
+      });
+    } catch (e) {
+      quoteMoveError(missingQuoteStatus(e) || e.status === 401 || e.status === 403
+        ? 'Não foi possível mover a cotação. Confira se a migration 020_supplier_quote_status.sql foi aplicada.'
+        : 'Não foi possível mover a cotação. Tente novamente.');
+    } finally {
+      pendingQuoteMoves.delete(id);
+      if (state.view === 'pipe') renderPipeline();
+    }
+  }
+
+  function supplierQuoteCards(stage) {
     var groups = new Map();
     state.supplierQuotes.forEach(function (q) {
+      if ((q.status || 'cotando') !== stage) return;
       if (!groups.has(q.product_name)) groups.set(q.product_name, []);
       groups.get(q.product_name).push('<li>' + html(q.supplier_name) +
         ' <span class="muted">· ' + html(q.channel || 'Canal não informado') + '</span>' +
-        (q.notes ? '<br><span class="muted">' + html(q.notes) + '</span>' : '') + '</li>');
+        (q.notes ? '<br><span class="muted">' + html(q.notes) + '</span>' : '') +
+        quoteStatusForm(q) + '</li>');
     });
     var cards = '';
     groups.forEach(function (quotes, product) {
       cards += '<div class="pquote"><b>' + html(product || 'Catálogo (sem produto definido)') +
-        '</b><br><span class="muted">Sem preço recebido</span><ul>' +
+        '</b>' + (stage === 'cotando' ? '<br><span class="muted">Sem preço recebido</span>' : '') + '<ul>' +
         quotes.join('') + '</ul></div>';
     });
-    if (state.supplierQuotesNotice) {
+    if (stage === 'cotando' && state.supplierQuotesNotice) {
       cards += '<span class="muted">' + html(state.supplierQuotesNotice) + '</span>';
     }
     return cards;
   }
 
   function renderPipeline() {
-    var cols = ['observando', 'cotando', 'teste', 'escalando', 'cortado'];
-    var labels = { observando: '👁 Observando', cotando: '📋 Cotando',
-                   teste: '🧪 Teste', escalando: '🚀 Escalando',
-                   cortado: '✂️ Cortado' };
     var markup = '';
-    cols.forEach(function (c) {
+    Object.keys(PIPE_STAGES).forEach(function (c) {
       var cards = state.trk.filter(function (t) {
         return (state.costs[t.item_id] || {}).status === c;
       }).map(function (t) {
@@ -986,13 +1056,19 @@
             (i.payback != null ? ' · payback ' + i.payback.toFixed(0) + 'd' : '') : '') +
           '</div>';
       }).join('');
-      if (c === 'cotando') cards += supplierQuoteCards();
-      markup += '<div class="pipe-col"><h4>' + labels[c] + '</h4>' +
+      cards += supplierQuoteCards(c);
+      markup += '<div class="pipe-col"><h4>' + PIPE_STAGES[c] + '</h4>' +
         (cards || '<span class="muted">—</span>') + '</div>';
     });
     $('#pipe').innerHTML = markup;
     document.querySelectorAll('.pcard').forEach(function (p) {
       p.onclick = function () { openFicha(p.dataset.ficha); };
+    });
+    document.querySelectorAll('.pquote-actions').forEach(function (form) {
+      form.onsubmit = function (ev) {
+        ev.preventDefault();
+        return saveQuoteStatus(form.dataset.quoteId, form.elements.status.value);
+      };
     });
   }
 
