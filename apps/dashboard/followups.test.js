@@ -174,7 +174,7 @@ test('the Pipeline loads and refreshes open quotes without any tracked item', as
   const pipe = app.node('#pipe');
   const cotando = pipe.innerHTML.split('Cotando</h4>')[1].split('Teste</h4>')[0];
   assert.equal((cotando.match(/class="pquote"/g) || []).length, 3);
-  assert.match(cotando, /Squishy &lt;glitter&gt;.*Sem preço recebido.*Mega &amp; Toys.*E-mail.*Frete para &lt;2&gt; kits.*Innovo.*WhatsApp/);
+  assert.match(cotando, /Squishy &lt;glitter&gt;.*Mega &amp; Toys.*E-mail.*Sem preço recebido.*Frete para &lt;2&gt; kits.*Innovo.*WhatsApp/);
   assert.match(cotando, /Helicóptero KK-1267.*Canal não informado/);
   assert.match(cotando, /Catálogo \(sem produto definido\).*DM Toys/);
   assert.doesNotMatch(pipe.innerHTML, /data-ficha=/);
@@ -212,7 +212,7 @@ test('saving a supplier quote moves only that supplier and persists on refresh',
     rows[0].status = 'teste';
     return Response.json([{ id: 1, status: 'teste' }]);
   });
-  const form = { dataset: { quoteId: '1' }, elements: { status: { value: 'teste' } } };
+  const form = { dataset: { quoteId: '1' }, elements: { status: { value: 'teste' }, unit_price: { value: '' } } };
   app.quoteForms.push(form);
   await app.load();
   app.tabs[2].onclick();
@@ -233,7 +233,7 @@ test('denied and empty quote updates leave the supplier in its original stage', 
     if (opts.method === 'PATCH') return responses.shift();
     return Response.json([{ id: 1, supplier_name: 'DM Toys', status: 'cotando' }]);
   });
-  const form = { dataset: { quoteId: '1' }, elements: { status: { value: 'escalando' } } };
+  const form = { dataset: { quoteId: '1' }, elements: { status: { value: 'escalando' }, unit_price: { value: '' } } };
   app.quoteForms.push(form);
   await app.load();
   app.tabs[2].onclick();
@@ -241,14 +241,14 @@ test('denied and empty quote updates leave the supplier in its original stage', 
   assert.match(app.node('#pipe-err').textContent, /020_supplier_quote_status\.sql/);
   assert.equal(app.node('#pipe-err').hidden, false);
   await form.onsubmit({ preventDefault() {} });
-  assert.match(app.node('#pipe-err').textContent, /A cotação não foi movida/);
+  assert.match(app.node('#pipe-err').textContent, /A cotação não foi salva/);
   assert.match(app.node('#pipe').innerHTML, /Cotando<\/h4>[^]*DM Toys[^]*value="cotando" selected[^]*Teste<\/h4>/);
 });
 
 test('before the status migration, quotes stay visible in Cotando with instructions', async () => {
   const app = dashboard(async (url) => {
     if (!url.includes('/supplier_quotes?')) return Response.json([]);
-    return new URL(url).searchParams.get('select').endsWith(',status')
+    return new URL(url).searchParams.get('select').endsWith(',status,unit_price')
       ? Response.json({ code: '42703' }, { status: 400 })
       : Response.json([{ id: 1, supplier_name: 'DM Toys' }]);
   });
@@ -256,6 +256,48 @@ test('before the status migration, quotes stay visible in Cotando with instructi
   app.tabs[2].onclick();
   assert.match(app.node('#pipe').innerHTML, /Cotando<\/h4>[^]*DM Toys[^]*020_supplier_quote_status\.sql/);
   assert.doesNotMatch(app.node('#pipe').innerHTML, /pquote-actions/);
+});
+
+test('supplier quotes save, reload and clear a unit price without changing stage', async () => {
+  const quote = { id: 1, product_name: 'Squishy', supplier_name: 'Mega Toys', status: 'cotando', unit_price: null };
+  const writes = [];
+  const app = dashboard(async (url, opts) => {
+    if (!url.includes('/supplier_quotes?')) return Response.json([]);
+    if (opts.method === 'PATCH') {
+      assert.equal(new URL(url).searchParams.get('id'), 'eq.1');
+      const change = JSON.parse(opts.body);
+      writes.push(change);
+      Object.assign(quote, change);
+    }
+    return Response.json([quote]);
+  });
+  const unitPrice = { value: '' };
+  const form = { dataset: { quoteId: '1' }, elements: { status: { value: 'cotando' }, unit_price: unitPrice } };
+  const submit = () => form.onsubmit({ preventDefault() {} });
+  app.quoteForms.push(form);
+  await app.load();
+  app.tabs[2].onclick();
+  const pipe = app.node('#pipe');
+  assert.match(pipe.innerHTML, /Mega Toys.*Sem preço recebido/);
+  for (const invalid of ['-1', 'NaN', '2,123', '10000000000']) {
+    unitPrice.value = invalid;
+    await submit();
+    assert.match(app.node('#pipe-err').textContent, /preço unitário/);
+  }
+  assert.deepEqual(writes, []);
+  unitPrice.value = '12,35';
+  await submit();
+  assert.match(pipe.innerHTML, /Mega Toys.*Preço unit\.: R\$ 12,35/);
+  await app.node('#btn-refresh').onclick();
+  assert.match(pipe.innerHTML, /Mega Toys.*Preço unit\.: R\$ 12,35/);
+  assert.match(pipe.innerHTML, /name="unit_price"[^>]*value="12,35"/);
+  unitPrice.value = '0';
+  await submit();
+  assert.match(pipe.innerHTML, /Mega Toys.*Preço unit\.: R\$ 0,00/);
+  unitPrice.value = '';
+  await submit();
+  assert.match(pipe.innerHTML, /Mega Toys.*Sem preço recebido/);
+  assert.deepEqual(writes, [{ unit_price: 12.35 }, { unit_price: 0 }, { unit_price: null }]);
 });
 
 test('CSV export escapes formula prefixes, separators and line breaks without changing numbers', () => {
