@@ -36,6 +36,11 @@ function dashboard(fetch) {
   return { ...app, node, tabs, quoteForms };
 }
 
+function editQuote(form, name, value) {
+  if (form.elements) form.elements[name].value = value;
+  form.oninput({ target: { name, value } });
+}
+
 test('the full dashboard script parses', () => {
   assert.doesNotThrow(() => new Script(script));
 });
@@ -217,6 +222,7 @@ test('saving a supplier quote moves only that supplier and persists on refresh',
   await app.load();
   app.tabs[2].onclick();
   assert.match(app.node('#pipe').innerHTML, /data-quote-id="1".*value="cotando" selected/);
+  editQuote(form, 'status', 'teste');
   await form.onsubmit({ preventDefault() {} });
   const pipe = app.node('#pipe');
   const moved = /Cotando<\/h4>[^]*Innovo[^]*Teste<\/h4>[^]*Mega Toys[^]*value="teste" selected/;
@@ -237,12 +243,14 @@ test('denied and empty quote updates leave the supplier in its original stage', 
   app.quoteForms.push(form);
   await app.load();
   app.tabs[2].onclick();
+  editQuote(form, 'status', 'escalando');
   await form.onsubmit({ preventDefault() {} });
   assert.match(app.node('#pipe-err').textContent, /020_supplier_quote_status\.sql/);
   assert.equal(app.node('#pipe-err').hidden, false);
   await form.onsubmit({ preventDefault() {} });
   assert.match(app.node('#pipe-err').textContent, /A cotação não foi salva/);
-  assert.match(app.node('#pipe').innerHTML, /Cotando<\/h4>[^]*DM Toys[^]*value="cotando" selected[^]*Teste<\/h4>/);
+  assert.match(app.node('#pipe').innerHTML, /Cotando<\/h4>[^]*DM Toys[^]*value="escalando" selected[^]*Teste<\/h4>/);
+  assert.equal(app.state.supplierQuotes[0].status, 'cotando');
 });
 
 test('before the status migration, quotes stay visible in Cotando with instructions', async () => {
@@ -280,21 +288,21 @@ test('supplier quotes save, reload and clear a unit price without changing stage
   const pipe = app.node('#pipe');
   assert.match(pipe.innerHTML, /Mega Toys.*Sem preço recebido/);
   for (const invalid of ['-1', 'NaN', '2,123', '10000000000']) {
-    unitPrice.value = invalid;
+    editQuote(form, 'unit_price', invalid);
     await submit();
     assert.match(app.node('#pipe-err').textContent, /preço unitário/);
   }
   assert.deepEqual(writes, []);
-  unitPrice.value = '12,35';
+  editQuote(form, 'unit_price', '12,35');
   await submit();
   assert.match(pipe.innerHTML, /Mega Toys.*Preço unit\.: R\$ 12,35/);
   await app.node('#btn-refresh').onclick();
   assert.match(pipe.innerHTML, /Mega Toys.*Preço unit\.: R\$ 12,35/);
   assert.match(pipe.innerHTML, /name="unit_price"[^>]*value="12,35"/);
-  unitPrice.value = '0';
+  editQuote(form, 'unit_price', '0');
   await submit();
   assert.match(pipe.innerHTML, /Mega Toys.*Preço unit\.: R\$ 0,00/);
-  unitPrice.value = '';
+  editQuote(form, 'unit_price', '');
   await submit();
   assert.match(pipe.innerHTML, /Mega Toys.*Sem preço recebido/);
   assert.deepEqual(writes, [{ unit_price: 12.35 }, { unit_price: 0 }, { unit_price: null }]);
@@ -319,6 +327,7 @@ test('switching connections discards old supplier forms and late quote reads', a
   app.quoteForms.push(form);
   await app.load();
   app.tabs[2].onclick();
+  editQuote(form, 'status', 'teste');
   const staleSubmit = form.onsubmit;
   const oldLoad = app.load();
   app.node('#cfg-url').value = 'https://new.example';
@@ -333,6 +342,7 @@ test('switching connections discards old supplier forms and late quote reads', a
   assert.deepEqual(writes, []);
   assert.match(app.node('#pipe').innerHTML, /Fornecedor novo/);
   assert.doesNotMatch(app.node('#pipe').innerHTML, /Resposta antiga/);
+  editQuote(form, 'status', 'teste');
   await form.onsubmit(event);
   assert.deepEqual(writes, [{ isNew: true, key: 'mock-new-key' }]);
 });
@@ -354,8 +364,9 @@ test('saving one quote preserves unsaved fields in other supplier forms', async 
   app.quoteForms.push(first, second);
   await app.load();
   app.tabs[2].onclick();
-  second.oninput({ target: { name: 'unit_price', value: '39,90' } });
-  second.oninput({ target: { name: 'status', value: 'teste' } });
+  editQuote(first, 'unit_price', '12,35');
+  editQuote(second, 'unit_price', '39,90');
+  editQuote(second, 'status', 'teste');
   await first.onsubmit({ preventDefault() {} });
   const pipe = app.node('#pipe').innerHTML;
   assert.match(pipe, /Mega Toys.*Preço unit\.: R\$ 12,35/);
@@ -382,16 +393,47 @@ test('supplier quote prices accept Brazilian currency and grouping as well as de
   await app.load();
   app.tabs[2].onclick();
   for (const text of ['1.234,56', '1234,57', '1234.58', 'R$ 12,50', 'R$\u00a01.234,59', '1.234']) {
-    price.value = text;
+    editQuote(form, 'unit_price', text);
     await form.onsubmit({ preventDefault() {} });
     assert.equal(app.node('#pipe-err').hidden, true);
   }
   for (const text of ['1.23,45', 'R$', '1.234.567.890.123,00']) {
-    price.value = text;
+    editQuote(form, 'unit_price', text);
     await form.onsubmit({ preventDefault() {} });
     assert.match(app.node('#pipe-err').textContent, /preço unitário/);
   }
   assert.deepEqual(writes, [1234.56, 1234.57, 1234.58, 12.5, 1234.59, 1234]);
+});
+
+test('reverting a quote draft lets refresh show the server price and a stage save leaves it alone', async () => {
+  const quote = { id: 1, supplier_name: 'Mega Toys', status: 'cotando', unit_price: 12.5 };
+  const writes = [];
+  const app = dashboard(async (url, opts) => {
+    if (!url.includes('/supplier_quotes?')) return Response.json([]);
+    if (opts.method === 'PATCH') {
+      const change = JSON.parse(opts.body);
+      writes.push(change);
+      Object.assign(quote, change);
+    }
+    return Response.json([quote]);
+  });
+  const form = {
+    dataset: { quoteId: '1' },
+    elements: { status: { value: 'cotando' }, unit_price: { value: '12,5' } }
+  };
+  app.quoteForms.push(form);
+  await app.load();
+  app.tabs[2].onclick();
+  editQuote(form, 'unit_price', '20,00');
+  editQuote(form, 'unit_price', 'R$ 12,50');
+  quote.unit_price = 42.35;
+  await app.node('#btn-refresh').onclick();
+  assert.match(app.node('#pipe').innerHTML, /name="unit_price"[^>]*value="42,35"/);
+  editQuote(form, 'status', 'teste');
+  await form.onsubmit({ preventDefault() {} });
+  assert.deepEqual(writes, [{ status: 'teste' }]);
+  assert.equal(quote.unit_price, 42.35);
+  assert.match(app.node('#pipe').innerHTML, /Teste<\/h4>[^]*R\$ 42,35/);
 });
 
 test('CSV export escapes formula prefixes, separators and line breaks without changing numbers', () => {

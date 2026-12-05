@@ -980,8 +980,8 @@
     if (!q.status) return '';
     var pending = pendingQuoteSaves.has(String(q.id));
     var draft = quoteDrafts.get(String(q.id)) || {};
-    var selected = draft.status == null ? q.status : draft.status;
-    var price = draft.unit_price != null ? draft.unit_price :
+    var selected = draft.status ? draft.status.input : q.status;
+    var price = draft.unit_price ? draft.unit_price.input :
       (q.unit_price == null ? '' : String(q.unit_price).replace('.', ','));
     var options = Object.keys(PIPE_STAGES).map(function (status) {
       return '<option value="' + status + '"' + (status === selected ? ' selected' : '') +
@@ -1011,22 +1011,41 @@
     return Number(text.replace(',', '.'));
   }
 
-  async function saveQuote(connection, id, status, priceInput) {
+  function quotePrice(q) {
+    return q.unit_price == null ? null : Number(q.unit_price);
+  }
+
+  function editQuoteDraft(id, name, input, savedValue) {
+    var draft = quoteDrafts.get(id) || {};
+    var base = draft[name] ? draft[name].base : savedValue;
+    var value = name === 'unit_price' ? parseQuotePrice(input) : input;
+    if (value === base) delete draft[name];
+    else draft[name] = { base: base, value: value, input: input };
+    if (Object.keys(draft).length) quoteDrafts.set(id, draft);
+    else quoteDrafts.delete(id);
+  }
+
+  async function saveQuote(connection, id) {
     if (connection !== S) return;
     var quote = state.supplierQuotes.find(function (q) { return String(q.id) === id; });
-    if (!quote || !quote.status || pendingQuoteSaves.has(id) ||
-        !Object.prototype.hasOwnProperty.call(PIPE_STAGES, status)) return;
+    if (!quote || !quote.status || pendingQuoteSaves.has(id)) return;
     quoteError('');
-    var price = parseQuotePrice(priceInput);
-    if (Number.isNaN(price)) {
-      quoteError('Informe um preço unitário em reais, não negativo e com até duas casas decimais.');
+    var draft = quoteDrafts.get(id) || {};
+    var changes = {};
+    if (draft.status && quote.status !== draft.status.value &&
+        Object.prototype.hasOwnProperty.call(PIPE_STAGES, draft.status.value)) changes.status = draft.status.value;
+    if (draft.unit_price) {
+      var price = draft.unit_price.value;
+      if (Number.isNaN(price)) {
+        quoteError('Informe um preço unitário em reais, não negativo e com até duas casas decimais.');
+        return;
+      }
+      if (quotePrice(quote) !== price) changes.unit_price = price;
+    }
+    if (!Object.keys(changes).length) {
+      quoteDrafts.delete(id);
       return;
     }
-    var previousPrice = quote.unit_price == null ? null : Number(quote.unit_price);
-    var changes = {};
-    if (quote.status !== status) changes.status = status;
-    if (previousPrice !== price) changes.unit_price = price;
-    if (!Object.keys(changes).length) return;
     var pending = pendingQuoteSaves;
     pending.add(id);
     renderPipeline();
@@ -1109,18 +1128,19 @@
       p.onclick = function () { openFicha(p.dataset.ficha); };
     });
     document.querySelectorAll('.pquote-actions').forEach(function (form) {
+      var id = form.dataset.quoteId;
+      var quote = state.supplierQuotes.find(function (q) { return String(q.id) === id; });
+      if (!quote) return;
+      var saved = { status: quote.status, unit_price: quotePrice(quote) };
       form.oninput = function (ev) {
         if (connection !== S) return;
         var name = ev.target.name;
         if (name !== 'status' && name !== 'unit_price') return;
-        var id = form.dataset.quoteId;
-        var draft = quoteDrafts.get(id) || {};
-        draft[name] = ev.target.value;
-        quoteDrafts.set(id, draft);
+        editQuoteDraft(id, name, ev.target.value, saved[name]);
       };
       form.onsubmit = function (ev) {
         ev.preventDefault();
-        return saveQuote(connection, form.dataset.quoteId, form.elements.status.value, form.elements.unit_price.value);
+        return saveQuote(connection, id);
       };
     });
   }
