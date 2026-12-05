@@ -224,6 +224,22 @@ test('monthly diagnostics isolate each tab visit and do not change sweep timing'
   });
 });
 
+test('monthly diagnostics count a floor and are not replaced by a PDP sweep', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const one = shopListing(1);
+  await browser.message({ type: 'SSP_SWEEP_SEARCH', urls: [one], targets: { [one]: ['10'] } });
+  await browser.observe({ items: [{ id: '10', historical_sold: 7655, sold_30_days_floor: 1000 }] });
+  const monthly = await browser.tick();
+  assert.equal(monthly.report.results[one].seen[10], 3);
+
+  await browser.message({ type: 'SSP_SWEEP', urls: [first, second] });
+  await browser.tick();
+  const pdp = await browser.tick();
+  assert.deepEqual(browser.visits, [one, first, second]);
+  assert.deepEqual(pdp.report, monthly.report);
+});
+
 test('the worker saves an empty listing and does not let an empty reply override results', async () => {
   const browser = fakeBrowser();
   browser.worker();
@@ -484,15 +500,22 @@ test('dashboard groups tracked items per shop and reports measured monthly cover
   assert.deepEqual(Array.from(ctx.sweepSearchUrls(allTargets)), [search, shopListing(2)]);
   assert.deepEqual(Array.from(allTargets[search]), ['10', '20', '30', '50']);
   state.sel = { 20: true };
-  const targets = {};
-  await ctx.sweepStart(ctx.sweepSearchUrls(targets), true, targets);
+  await ctx.sweepSearchStart(true);
   const start = sent.find((msg) => msg.type === 'SSP_SWEEP_SEARCH');
   assert.deepEqual(Array.from(start.urls), [search]);
   assert.deepEqual(Array.from(start.targets[search]), ['20']);
   assert.equal(start.prioritizeSelection, true);
   busy = true;
-  await ctx.sweepStart(ctx.sweepSearchUrls(), true);
+  await ctx.sweepSearchStart(false);
   assert.match(progress.textContent, /já há uma varredura em andamento/);
+  const pending = sent.filter((msg) => msg.type === 'SSP_SWEEP_SEARCH').at(-1);
+  assert.deepEqual(Array.from(pending.urls), [search, shopListing(2)]);
+  assert.deepEqual(Array.from(pending.targets[search]), ['10', '20', '30', '50']);
+  assert.equal(pending.prioritizeSelection, false);
+  busy = false;
+  await ctx.sweepSearchStart(false);
+  await ctx.refreshSweepStatus();
+  assert.match(progress.textContent, /1 de 2 lojas elegíveis nesta rodada/);
 });
 
 test('dashboard skips stored monthly floors and retries the old select only for a missing column', async () => {
@@ -520,7 +543,8 @@ test('dashboard skips stored monthly floors and retries the old select only for 
   assert.match(progress.textContent, /1\/2 com vendas 30d hoje \(exatas ou piso\)/);
   assert.equal(queries.length, 1);
   state.sel = { 1: true };
-  assert.deepEqual(Array.from(ctx.sweepSearchUrls()), [shopListing(1)]);
+  assert.deepEqual(Array.from(ctx.sweepSearchUrls(undefined, true)), [shopListing(1)]);
+  assert.deepEqual(Array.from(ctx.sweepSearchUrls()), [shopListing(2)]);
   state.sel = {};
 
   errorCode = '42703';

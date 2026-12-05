@@ -103,13 +103,15 @@ de `/api/v4/...` — nunca modifica requests. Configs opcionais em
 
 ## 4) Dashboard web
 
-No painel **Trackados**, use **🔎 Vendas 30d** para buscar os itens
-selecionados ou, sem seleção, os que ainda não têm vendas 30d no snapshot
-de hoje. A varredura abre a vitrine de cada loja uma vez, sem palavra-chave,
+No painel **Trackados**, use **🔎 Vendas 30d: pendentes** para buscar os
+itens que ainda não têm vendas 30d no snapshot de hoje, mesmo que haja uma
+seleção. Para buscar só os itens marcados, use **🔎 Vendas 30d: seleção**.
+A varredura abre a vitrine de cada loja uma vez por rodada, sem palavra-chave,
 solicitando a ordenação por vendas. Com a extensão atualizada e recarregada,
 o Chrome abre até 20 lojas em uma única aba de fundo, em intervalos de cerca de
-30 segundos. Se uma varredura já estiver em andamento, aguarde o fim
-da fila. Cada nova rodada prioriza as lojas ainda não visitadas no dia.
+30 segundos. O painel mostra quantas lojas entraram na rodada, de todas as
+elegíveis. Aguarde a fila terminar antes de iniciar outra rodada; cada nova
+rodada prioriza as lojas que ainda não entraram numa fila do dia.
 Em **Diagnóstico da última varredura de vendas 30d**, copie o resumo por
 item, com as rotas capturadas e eventuais erros da Shopee. O resumo fica
 na extensão e indica o que a aba encontrou, não o que foi gravado.
@@ -117,7 +119,8 @@ na extensão e indica o que a aba encontrou, não o que foi gravado.
 Só entram no indicador os valores gravados no Supabase: uma busca pode
 não mostrar o item ou não fornecer o dado. O texto
 “X vendidos” do card não é tratado como vendas de 30 dias. A varredura
-das páginas de produto continua disponível para os outros campos.
+das páginas de produto (**🔁 Varrir PDPs** e **🔁 Todas as PDPs**) continua
+disponível para os outros campos, mas não abre vitrines.
 Na resposta de busca, o contador do card só preenche o mensal se tiver
 rótulo explícito de mês. Sem esse rótulo, só pode preencher o acumulado.
 O diagnóstico mostra os campos de vendas da resposta para o item rastreado.

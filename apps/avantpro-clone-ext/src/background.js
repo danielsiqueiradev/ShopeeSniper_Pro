@@ -243,7 +243,8 @@ async function recordSweepObservation(msg, sender) {
     const id = String(item?.id);
     if (!Object.hasOwn(seen, id)) continue;
     const sales = soldFields(item);
-    const level = sales.sold_30_days != null ? 3 : sales.historical_sold != null ? 2 : 1;
+    const hasMonthly = sales.sold_30_days != null || sales.sold_30_days_floor != null;
+    const level = hasMonthly ? 3 : sales.historical_sold != null ? 2 : 1;
     seen[id] = Math.max(seen[id], level);
     if (msg.route === SEARCH_ITEMS_ROUTE && item.searchSalesFields && typeof item.searchSalesFields === 'object') {
       const fields = active.observations.searchSalesFields ||= {};
