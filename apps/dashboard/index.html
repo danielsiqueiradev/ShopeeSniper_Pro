@@ -329,12 +329,13 @@
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  async function sb(path, opts) {
+  async function sb(path, opts, connection) {
     opts = opts || {};
-    var h = { apikey: S.key, Authorization: 'Bearer ' + S.key };
+    connection = connection || S;
+    var h = { apikey: connection.key, Authorization: 'Bearer ' + connection.key };
     if (opts.body) h['Content-Type'] = 'application/json';
     if (opts.headers) { Object.assign(h, opts.headers); delete opts.headers; }
-    var r = await fetch(S.url + '/rest/v1' + path,
+    var r = await fetch(connection.url + '/rest/v1' + path,
                         Object.assign({ headers: h }, opts));
     if (!r.ok) {
       var error = new Error('HTTP ' + r.status + ' em ' + path.split('?')[0]);
@@ -378,15 +379,15 @@
     return e.code === '42703' || e.code === 'PGRST204';
   }
 
-  async function loadSupplierQuotes() {
+  async function loadSupplierQuotes(connection) {
     var fields = '/supplier_quotes?select=id,product_name,supplier_name,channel,notes';
     var order = '&order=product_name.asc.nullslast,supplier_name.asc';
     try {
       try {
-        return { rows: await sb(fields + ',status,unit_price' + order), notice: '' };
+        return { rows: await sb(fields + ',status,unit_price' + order, null, connection), notice: '' };
       } catch (e) {
         if (!missingQuoteFields(e)) throw e;
-        return { rows: await sb(fields + order),
+        return { rows: await sb(fields + order, null, connection),
                  notice: 'Para editar cotações, aplique a migration 020_supplier_quote_status.sql.' };
       }
     } catch (e) {
@@ -398,13 +399,16 @@
 
   async function load() {
     err('Carregando…');
+    var connection = S;
     var loaded = await Promise.all([
       sb('/tracked_items?select=item_id,shop_id,name,ean,created_at&order=created_at.desc&limit=500'),
-      loadSupplierQuotes()
+      loadSupplierQuotes(connection)
     ]);
     state.trk = loaded[0];
-    state.supplierQuotes = loaded[1].rows;
-    state.supplierQuotesNotice = loaded[1].notice;
+    if (connection === S) {
+      state.supplierQuotes = loaded[1].rows;
+      state.supplierQuotesNotice = loaded[1].notice;
+    }
     var ids = state.trk.map(function (t) { return t.item_id; });
     var snaps = [], prods = [], costs = [];
     state.skuCounts = {};
@@ -993,7 +997,8 @@
     banner.hidden = !message;
   }
 
-  async function saveQuote(id, status, priceInput) {
+  async function saveQuote(connection, id, status, priceInput) {
+    if (connection !== S) return;
     var quote = state.supplierQuotes.find(function (q) { return String(q.id) === id; });
     if (!quote || !quote.status || pendingQuoteSaves.has(id) ||
         !Object.prototype.hasOwnProperty.call(PIPE_STAGES, status)) return;
@@ -1009,14 +1014,16 @@
     if (quote.status !== status) changes.status = status;
     if (previousPrice !== price) changes.unit_price = price;
     if (!Object.keys(changes).length) return;
-    pendingQuoteSaves.add(id);
+    var pending = pendingQuoteSaves;
+    pending.add(id);
     renderPipeline();
     try {
       var updated = await sb('/supplier_quotes?id=eq.' + encodeURIComponent(id) + '&select=id,status,unit_price', {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
         body: JSON.stringify(changes)
-      });
+      }, connection);
+      if (connection !== S) return;
       if (!updated || updated.length !== 1) {
         quoteError('A cotação não foi salva. Atualize o Pipeline e tente novamente.');
         return;
@@ -1028,12 +1035,13 @@
         }
       });
     } catch (e) {
+      if (connection !== S) return;
       quoteError(missingQuoteFields(e) || e.status === 401 || e.status === 403
         ? 'Não foi possível salvar a cotação. Confira se a migration 020_supplier_quote_status.sql foi aplicada.'
         : 'Não foi possível salvar a cotação. Tente novamente.');
     } finally {
-      pendingQuoteSaves.delete(id);
-      if (state.view === 'pipe') renderPipeline();
+      pending.delete(id);
+      if (connection === S && state.view === 'pipe') renderPipeline();
     }
   }
 
@@ -1062,6 +1070,7 @@
   }
 
   function renderPipeline() {
+    var connection = S;
     var markup = '';
     Object.keys(PIPE_STAGES).forEach(function (c) {
       var cards = state.trk.filter(function (t) {
@@ -1088,7 +1097,7 @@
     document.querySelectorAll('.pquote-actions').forEach(function (form) {
       form.onsubmit = function (ev) {
         ev.preventDefault();
-        return saveQuote(form.dataset.quoteId, form.elements.status.value, form.elements.unit_price.value);
+        return saveQuote(connection, form.dataset.quoteId, form.elements.status.value, form.elements.unit_price.value);
       };
     });
   }
@@ -1930,10 +1939,13 @@
   $('#cfg-url').value = S.url;
   $('#cfg-key').value = S.key;
   $('#cfg-save').onclick = function () {
-    S.url = $('#cfg-url').value.trim();
-    S.key = $('#cfg-key').value.trim();
+    S = { url: $('#cfg-url').value.trim(), key: $('#cfg-key').value.trim() };
+    state.supplierQuotes = [];
+    state.supplierQuotesNotice = '';
+    pendingQuoteSaves = new Set();
+    quoteError('');
     localStorage.setItem('ssp_dash_cfg', JSON.stringify({ url: S.url, key: S.key }));
-    load();
+    return load();
   };
 
   load().catch(function (e) {

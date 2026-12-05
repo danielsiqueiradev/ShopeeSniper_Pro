@@ -21,7 +21,7 @@ function dashboard(fetch) {
     script.slice(0, script.lastIndexOf('  load().catch(')) +
       'return { state, load, renderOpps, renderTracked, openFicha, saveCost, csvCell }; })();',
     {
-      fetch, setInterval() {}, setTimeout() {},
+      fetch, setInterval() {}, setTimeout() {}, localStorage: { setItem() {} },
       document: {
         querySelector: node,
         querySelectorAll: (selector) => selector === '.tab[data-t]' ? tabs :
@@ -298,6 +298,43 @@ test('supplier quotes save, reload and clear a unit price without changing stage
   await submit();
   assert.match(pipe.innerHTML, /Mega Toys.*Sem preço recebido/);
   assert.deepEqual(writes, [{ unit_price: 12.35 }, { unit_price: 0 }, { unit_price: null }]);
+});
+
+test('switching connections discards old supplier forms and late quote reads', async () => {
+  let oldReads = 0, finishOld, finishNew;
+  const writes = [];
+  const app = dashboard(async (url, opts) => {
+    if (!url.includes('/supplier_quotes?')) return Response.json([]);
+    const isNew = new URL(url).hostname === 'new.example';
+    if (opts.method === 'PATCH') {
+      writes.push({ isNew, key: opts.headers.apikey });
+      return Response.json([{ id: 1, status: 'teste', unit_price: null }]);
+    }
+    if (isNew) return new Promise((resolve) => { finishNew = resolve; });
+    if (++oldReads === 2) return new Promise((resolve) => { finishOld = resolve; });
+    return Response.json([{ id: 1, supplier_name: 'Fornecedor antigo', status: 'cotando' }]);
+  });
+  const form = { dataset: { quoteId: '1' }, elements: { status: { value: 'teste' }, unit_price: { value: '' } } };
+  const event = { preventDefault() {} };
+  app.quoteForms.push(form);
+  await app.load();
+  app.tabs[2].onclick();
+  const staleSubmit = form.onsubmit;
+  const oldLoad = app.load();
+  app.node('#cfg-url').value = 'https://new.example';
+  app.node('#cfg-key').value = 'mock-new-key';
+  const newLoad = app.node('#cfg-save').onclick();
+  await staleSubmit(event);
+  finishNew(Response.json([{ id: 1, supplier_name: 'Fornecedor novo', status: 'cotando' }]));
+  await newLoad;
+  finishOld(Response.json([{ id: 1, supplier_name: 'Resposta antiga', status: 'cotando' }]));
+  await oldLoad;
+  await staleSubmit(event);
+  assert.deepEqual(writes, []);
+  assert.match(app.node('#pipe').innerHTML, /Fornecedor novo/);
+  assert.doesNotMatch(app.node('#pipe').innerHTML, /Resposta antiga/);
+  await form.onsubmit(event);
+  assert.deepEqual(writes, [{ isNew: true, key: 'mock-new-key' }]);
 });
 
 test('CSV export escapes formula prefixes, separators and line breaks without changing numbers', () => {
