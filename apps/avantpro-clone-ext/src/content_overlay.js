@@ -911,7 +911,8 @@
   function sweepObservationItem(it) {
     return {
       id: it.itemid || it.item_id,
-      sold_30_days: it.sold_30_days, sold: it.sold, historical_sold: it.historical_sold,
+      sold_30_days: it.sold_30_days, sold_30_days_floor: it.sold_30_days_floor,
+      sold: it.sold, historical_sold: it.historical_sold,
       item_status: Boolean(it.item_status || it.models || it.description || it.attributes),
       searchSalesFields: it.searchSalesFields
     };

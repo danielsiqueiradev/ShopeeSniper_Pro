@@ -166,13 +166,15 @@
         title="remove do tracker todo veredito 🔴 Incumbente sólido">🧹 Cortar 🔴</button>
       <label class="muted"><input type="checkbox" id="f-novar"> só sem snapshot hoje</label>
       <span class="muted">|</span>
-      <button class="tab" id="f-sweep">🔁 Varrir <span id="sweep-n">0</span></button>
-      <button class="tab" id="f-sweep-all">🔁 Todos</button>
-      <button class="tab" id="f-sweep-sales" title="Abre até 20 vitrines das lojas dos itens selecionados ou sem vendas 30d hoje">🔎 Vendas 30d</button>
+      <button class="tab" id="f-sweep" title="Abre as páginas dos produtos selecionados, não as vitrines de vendas 30d">🔁 Varrir PDPs <span id="sweep-n">0</span></button>
+      <button class="tab" id="f-sweep-all" title="Abre as páginas de todos os produtos, não as vitrines de vendas 30d">🔁 Todas as PDPs</button>
+      <button class="tab" id="f-sweep-sales" title="Abre até 20 vitrines dos itens sem vendas 30d hoje, mesmo com itens selecionados">🔎 Vendas 30d: pendentes</button>
+      <button class="tab" id="f-sweep-sales-selected" title="Abre até 20 vitrines dos itens selecionados, mesmo com vendas 30d hoje">🔎 Vendas 30d: seleção</button>
       <span class="muted" id="sweep-prog"></span>
     </div>
     <details id="sweep-report" hidden>
       <summary>Diagnóstico da última varredura de vendas 30d</summary>
+      <p class="muted">Mostra a última rodada de vitrines, não as varreduras de páginas de produto nem os dados gravados.</p>
       <textarea id="sweep-report-text" aria-label="Diagnóstico copiável da varredura" readonly rows="6" style="width:100%"></textarea>
     </details>
     <table id="tbl-tracked"><thead></thead><tbody></tbody></table>
@@ -1550,7 +1552,7 @@
   // ---------- varredura: ritual diário direto do site ----------
   state.sel = state.sel || {};
   var sweepSaved = new Set(), sweepMonthly = new Set(), sweepQueued = new Set();
-  var sweepRefresh = 0, sweepStarting = false, sweepError = '';
+  var sweepRefresh = 0, sweepStarting = false, sweepError = '', sweepBatch = '';
   var sweepQ = [], sweepIdx = 0, sweepTimer = null, sweepWin = null;
   // ID da extensão (manifest key fixa → mesmo ID em qualquer PC)
   var EXT_ID = 'klnffmifdanfmekolbplcbffkenfcood';
@@ -1636,6 +1638,7 @@
     var pdps = sweepQueued.size - searches;
     $('#sweep-prog').textContent = [
       sweepError,
+      sweepBatch,
       searches ? searches + (searches === 1 ? ' loja na fila' : ' lojas na fila') : '',
       pdps ? pdps + ' PDPs na fila' : '',
       saved ? sweepSaved.size + ' snapshots salvos hoje' : 'não foi possível verificar os snapshots',
@@ -1662,12 +1665,12 @@
       return ids.indexOf(String(t.item_id)) !== -1 && t.shop_id;
     }).map(link);
   }
-  function sweepSearchUrls(targets) {
-    var selected = new Set(selIds());
+  function sweepSearchUrls(targets, selOnly) {
+    var selected = new Set(selOnly ? selIds() : []);
     var shops = new Map();
     state.trk.forEach(function (t) {
       var id = String(t.item_id);
-      if (selected.size ? !selected.has(id) : sweepMonthly.has(id)) return;
+      if (selOnly ? !selected.has(id) : sweepMonthly.has(id)) return;
       var product = state.prods[id] || {};
       var shopId = String(t.shop_id || product.shop_id || '');
       if (!/^[1-9]\d*$/.test(shopId)) return;
@@ -1682,17 +1685,23 @@
     });
     return urls;
   }
-  async function sweepStart(urls, search, targets) {
+  function sweepSearchStart(selOnly) {
+    var targets = {};
+    return sweepStart(sweepSearchUrls(targets, selOnly), true, targets, selOnly);
+  }
+  async function sweepStart(urls, search, targets, prioritizeSelection) {
     if (sweepTimer || sweepStarting) { $('#sweep-prog').textContent = 'já varrendo…'; return; }
     if (!urls.length) {
-      $('#sweep-prog').textContent = search ? 'nenhum item com loja para varrer' : 'nada selecionado';
+      $('#sweep-prog').textContent = search && !prioritizeSelection
+        ? 'nenhum item pendente com loja para varrer'
+        : 'nenhum item selecionado com loja para varrer';
       return;
     }
     sweepStarting = true;
     sweepError = '';
     $('#sweep-prog').textContent = 'iniciando varredura…';
     var res = await sweepMessage(search ? {
-      type: 'SSP_SWEEP_SEARCH', urls: urls, targets: targets, prioritizeSelection: selIds().length > 0
+      type: 'SSP_SWEEP_SEARCH', urls: urls, targets: targets, prioritizeSelection: prioritizeSelection === true
     }
       : { type: 'SSP_SWEEP', urls: urls });
     sweepStarting = false;
@@ -1701,6 +1710,8 @@
     else if (res.busy) sweepError = 'já há uma varredura em andamento; aguarde terminar e tente de novo';
     else if (!res.ok || !res.queued) sweepError = 'não foi possível iniciar a fila na extensão';
     else if (!Array.isArray(res.urls)) sweepError = 'recarregue a extensão para acompanhar a fila';
+    else if (search) sweepBatch = res.queued + ' de ' + urls.length + ' lojas elegíveis nesta rodada';
+    else sweepBatch = '';
     if (sweepError) $('#sweep-prog').textContent = sweepError;
     refreshSweepStatus();
   }
@@ -1769,10 +1780,8 @@
     });
   $('#f-sweep').onclick = function () { sweepStart(sweepUrlsOf(true)); };
   $('#f-sweep-all').onclick = function () { sweepStart(sweepUrlsOf(false)); };
-  $('#f-sweep-sales').onclick = function () {
-    var targets = {};
-    sweepStart(sweepSearchUrls(targets), true, targets);
-  };
+  $('#f-sweep-sales').onclick = function () { sweepSearchStart(false); };
+  $('#f-sweep-sales-selected').onclick = function () { sweepSearchStart(true); };
   $('#cat-file').onchange = function (ev) {
     catFile(ev.target.files && ev.target.files[0]);
   };

@@ -144,6 +144,7 @@ test('an early search floor survives an HTML reread and yields to a later exact 
   assert.equal(ingested().sold_30_days_floor, 1000);
   assert.equal(ingested().sold_30_days, undefined);
   assert.equal(browser.messages[0].items[0].sold_30_days, undefined);
+  assert.equal(browser.messages[0].items[0].sold_30_days_floor, 1000);
 
   observe('224 Vendido/Mês', false);
   browser.flush();
