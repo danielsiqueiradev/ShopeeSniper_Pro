@@ -9,7 +9,7 @@ const script = html.split('<script>')[1].split('</script>')[0];
 
 function dashboard(fetch) {
   const nodes = new Map();
-  const tabs = ['tracked', 'opps'].map((t) => ({
+  const tabs = ['tracked', 'opps', 'pipe'].map((t) => ({
     dataset: { t }, classList: { add() {}, remove() {} }
   }));
   function node(selector) {
@@ -151,6 +151,47 @@ test('snapshot pagination continues when the server returns fewer rows than requ
   assert.deepEqual(offsets, [0, 2, 3]);
   assert.deepEqual(Array.from(app.state.snaps[1], (row) => row.snapshot_date),
     snapshots.map((row) => row.snapshot_date));
+});
+
+test('the Pipeline loads and refreshes open quotes without any tracked item', async () => {
+  let reads = 0;
+  const app = dashboard(async (url) => {
+    if (!url.includes('/supplier_quotes?')) return Response.json([]);
+    reads++;
+    return Response.json([
+      { product_name: 'Squishy <glitter>', supplier_name: 'Mega & Toys',
+        channel: 'E-mail', notes: 'Frete para <2> kits' },
+      { product_name: 'Squishy <glitter>', supplier_name: reads === 1 ? 'Innovo' : 'Utimix',
+        channel: 'WhatsApp' },
+      { product_name: 'Helicóptero KK-1267', supplier_name: 'Innovo', channel: null },
+      { product_name: null, supplier_name: 'DM Toys', channel: 'E-mail' }
+    ]);
+  });
+  app.tabs[2].onclick();
+  await app.load();
+  const pipe = app.node('#pipe');
+  const cotando = pipe.innerHTML.split('Cotando</h4>')[1].split('Teste</h4>')[0];
+  assert.equal((cotando.match(/class="pquote"/g) || []).length, 3);
+  assert.match(cotando, /Squishy &lt;glitter&gt;.*Sem preço recebido.*Mega &amp; Toys.*E-mail.*Frete para &lt;2&gt; kits.*Innovo.*WhatsApp/);
+  assert.match(cotando, /Helicóptero KK-1267.*Canal não informado/);
+  assert.match(cotando, /Catálogo \(sem produto definido\).*DM Toys/);
+  assert.doesNotMatch(pipe.innerHTML, /data-ficha=/);
+  await app.node('#btn-refresh').onclick();
+  assert.equal(reads, 2);
+  assert.match(pipe.innerHTML, /Utimix/);
+});
+
+test('the Pipeline keeps tracked cards when the supplier quote migration is missing', async () => {
+  const app = dashboard(async (url) => {
+    if (url.includes('/supplier_quotes?')) return Response.json({ code: 'PGRST205' }, { status: 404 });
+    if (url.includes('/tracked_items?')) return Response.json([{ item_id: 1, name: 'Item trackado' }]);
+    if (url.includes('/item_costs?')) return Response.json([{ item_id: 1, status: 'cotando' }]);
+    return Response.json([]);
+  });
+  await app.load();
+  app.tabs[2].onclick();
+  assert.match(app.node('#pipe').innerHTML, /Cotando<\/h4>.*data-ficha="1".*Item trackado.*ainda não configuradas/);
+  assert.equal(app.node('#err').innerHTML, '');
 });
 
 test('CSV export escapes formula prefixes, separators and line breaks without changing numbers', () => {

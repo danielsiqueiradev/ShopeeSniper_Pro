@@ -106,11 +106,14 @@
   .pipe-col { flex:1; background:var(--panel); border:1px solid var(--line);
               border-radius:8px; padding:10px; min-height:200px; }
   .pipe-col h4 { margin:0 0 8px; font-size:12px; color:var(--warn); }
-  .pcard { background:var(--panel2); border:1px solid #3a3a44;
-           border-radius:6px; padding:8px; margin-bottom:8px;
-           cursor:pointer; font-size:12px; }
+  .pcard, .pquote { background:var(--panel2); border:1px solid #3a3a44;
+           border-radius:6px; padding:8px; margin-bottom:8px; font-size:12px; }
+  .pcard { cursor:pointer; }
   .pcard:hover { border-color:var(--acc); }
-  .pcard .muted { font-size:10px; }
+  .pcard .muted, .pquote .muted { font-size:10px; }
+  .pquote { overflow-wrap:anywhere; }
+  .pquote ul { list-style:none; margin:6px 0 0; padding:0; }
+  .pquote li + li { margin-top:4px; }
 </style>
 </head>
 <body>
@@ -209,8 +212,8 @@
   </section>
 
   <section id="sec-pipe" hidden>
-    <p class="muted">Status vem da ficha do item (📋 na lista). Colunas do
-      funil de decisão: observando → cotando → teste → escalando | cortado.</p>
+    <p class="muted">O status dos itens trackados vem da ficha (📋 na lista).
+      Pedidos de cotação a fornecedores aparecem em Cotando mesmo sem item trackado.</p>
     <div class="pipe" id="pipe"></div>
   </section>
 
@@ -287,7 +290,8 @@
   var S = { url: DEFAULT_URL, key: DEFAULT_KEY };
   try { Object.assign(S, JSON.parse(localStorage.getItem('ssp_dash_cfg') || '{}')); } catch (e) {}
 
-  var state = { trk: [], snaps: {}, prods: {}, costs: {}, shops: {}, skuCounts: {}, view: 'tracked' };
+  var state = { trk: [], snaps: {}, prods: {}, costs: {}, shops: {}, skuCounts: {},
+                supplierQuotes: [], supplierQuotesNotice: '', view: 'tracked' };
 
   // espelha as taxas da extensão (MEI: imposto por un = 0, ads = 0)
   var FEES = { comm: .14, commCap: 100, fs: .06, fixed: 4, tax: 0, ads: 0, margin: .20 };
@@ -360,9 +364,26 @@
   }
 
   // ---------- carrega dados ----------
+  async function loadSupplierQuotes() {
+    try {
+      return { rows: await sb('/supplier_quotes?select=product_name,supplier_name,channel,notes' +
+                              '&order=product_name.asc.nullslast,supplier_name.asc'), notice: '' };
+    } catch (e) {
+      return { rows: [], notice: e.code === 'PGRST205' || e.code === '42P01'
+        ? 'Cotações de fornecedores ainda não configuradas.'
+        : 'Não foi possível carregar as cotações de fornecedores.' };
+    }
+  }
+
   async function load() {
     err('Carregando…');
-    state.trk = await sb('/tracked_items?select=item_id,shop_id,name,ean,created_at&order=created_at.desc&limit=500');
+    var loaded = await Promise.all([
+      sb('/tracked_items?select=item_id,shop_id,name,ean,created_at&order=created_at.desc&limit=500'),
+      loadSupplierQuotes()
+    ]);
+    state.trk = loaded[0];
+    state.supplierQuotes = loaded[1].rows;
+    state.supplierQuotesNotice = loaded[1].notice;
     var ids = state.trk.map(function (t) { return t.item_id; });
     var snaps = [], prods = [], costs = [];
     state.skuCounts = {};
@@ -404,6 +425,7 @@
     }
     err('');
     renderKpis(); renderTracked();
+    if (state.view === 'pipe') renderPipeline();
     refreshSweepStatus();
   }
 
@@ -924,6 +946,26 @@
   }
 
   // ---------- pipeline ----------
+  function supplierQuoteCards() {
+    var groups = new Map();
+    state.supplierQuotes.forEach(function (q) {
+      if (!groups.has(q.product_name)) groups.set(q.product_name, []);
+      groups.get(q.product_name).push('<li>' + html(q.supplier_name) +
+        ' <span class="muted">· ' + html(q.channel || 'Canal não informado') + '</span>' +
+        (q.notes ? '<br><span class="muted">' + html(q.notes) + '</span>' : '') + '</li>');
+    });
+    var cards = '';
+    groups.forEach(function (quotes, product) {
+      cards += '<div class="pquote"><b>' + html(product || 'Catálogo (sem produto definido)') +
+        '</b><br><span class="muted">Sem preço recebido</span><ul>' +
+        quotes.join('') + '</ul></div>';
+    });
+    if (state.supplierQuotesNotice) {
+      cards += '<span class="muted">' + html(state.supplierQuotesNotice) + '</span>';
+    }
+    return cards;
+  }
+
   function renderPipeline() {
     var cols = ['observando', 'cotando', 'teste', 'escalando', 'cortado'];
     var labels = { observando: '👁 Observando', cotando: '📋 Cotando',
@@ -944,6 +986,7 @@
             (i.payback != null ? ' · payback ' + i.payback.toFixed(0) + 'd' : '') : '') +
           '</div>';
       }).join('');
+      if (c === 'cotando') cards += supplierQuoteCards();
       markup += '<div class="pipe-col"><h4>' + labels[c] + '</h4>' +
         (cards || '<span class="muted">—</span>') + '</div>';
     });
@@ -1756,7 +1799,6 @@
     state.oppsRequest = null;
     return load().then(function () {
       if (state.view === 'opps') return renderOpps();
-      if (state.view === 'pipe') renderPipeline();
     });
   };
   $('#ficha-x').onclick = function () { $('#ficha').hidden = true; };
