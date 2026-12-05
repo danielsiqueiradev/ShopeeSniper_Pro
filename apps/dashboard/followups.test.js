@@ -337,6 +337,33 @@ test('switching connections discards old supplier forms and late quote reads', a
   assert.deepEqual(writes, [{ isNew: true, key: 'mock-new-key' }]);
 });
 
+test('saving one quote preserves unsaved fields in other supplier forms', async () => {
+  const rows = [
+    { id: 1, supplier_name: 'Mega Toys', status: 'cotando', unit_price: null },
+    { id: 2, supplier_name: 'Innovo', status: 'cotando', unit_price: null }
+  ];
+  const app = dashboard(async (url, opts) => {
+    if (!url.includes('/supplier_quotes?')) return Response.json([]);
+    if (opts.method !== 'PATCH') return Response.json(rows);
+    assert.equal(new URL(url).searchParams.get('id'), 'eq.1');
+    Object.assign(rows[0], JSON.parse(opts.body));
+    return Response.json([rows[0]]);
+  });
+  const first = { dataset: { quoteId: '1' }, elements: { status: { value: 'cotando' }, unit_price: { value: '12,35' } } };
+  const second = { dataset: { quoteId: '2' } };
+  app.quoteForms.push(first, second);
+  await app.load();
+  app.tabs[2].onclick();
+  second.oninput({ target: { name: 'unit_price', value: '39,90' } });
+  second.oninput({ target: { name: 'status', value: 'teste' } });
+  await first.onsubmit({ preventDefault() {} });
+  const pipe = app.node('#pipe').innerHTML;
+  assert.match(pipe, /Mega Toys.*Preço unit\.: R\$ 12,35/);
+  assert.match(pipe, /Innovo.*Sem preço recebido.*data-quote-id="2".*value="39,90".*value="teste" selected/);
+  assert.equal(rows[1].unit_price, null);
+  assert.equal(rows[1].status, 'cotando');
+});
+
 test('CSV export escapes formula prefixes, separators and line breaks without changing numbers', () => {
   const { csvCell } = dashboard();
   for (const prefix of ['=', '+', '-', '@', '\t', ' =']) {

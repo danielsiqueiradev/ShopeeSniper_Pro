@@ -974,17 +974,22 @@
   var PIPE_STAGES = { observando: '👁 Observando', cotando: '📋 Cotando',
                       teste: '🧪 Teste', escalando: '🚀 Escalando', cortado: '✂️ Cortado' };
   var pendingQuoteSaves = new Set();
+  var quoteDrafts = new Map();
 
   function quoteForm(q) {
     if (!q.status) return '';
     var pending = pendingQuoteSaves.has(String(q.id));
+    var draft = quoteDrafts.get(String(q.id)) || {};
+    var selected = draft.status == null ? q.status : draft.status;
+    var price = draft.unit_price != null ? draft.unit_price :
+      (q.unit_price == null ? '' : String(q.unit_price).replace('.', ','));
     var options = Object.keys(PIPE_STAGES).map(function (status) {
-      return '<option value="' + status + '"' + (status === q.status ? ' selected' : '') +
+      return '<option value="' + status + '"' + (status === selected ? ' selected' : '') +
         '>' + PIPE_STAGES[status] + '</option>';
     }).join('');
     return '<form class="pquote-actions" data-quote-id="' + html(q.id) + '">' +
       '<label class="pquote-price">Preço unit. (R$) <input name="unit_price" inputmode="decimal" ' +
-      'value="' + (q.unit_price == null ? '' : html(String(q.unit_price).replace('.', ','))) + '"' +
+      'value="' + html(price) + '"' +
       (pending ? ' disabled' : '') + '></label>' +
       '<select name="status" aria-label="Status da cotação de ' + html(q.supplier_name) + '"' +
       (pending ? ' disabled' : '') + '>' + options + '</select>' +
@@ -1028,6 +1033,7 @@
         quoteError('A cotação não foi salva. Atualize o Pipeline e tente novamente.');
         return;
       }
+      quoteDrafts.delete(id);
       state.supplierQuotes.forEach(function (q) {
         if (String(q.id) === id) {
           q.status = updated[0].status;
@@ -1095,6 +1101,15 @@
       p.onclick = function () { openFicha(p.dataset.ficha); };
     });
     document.querySelectorAll('.pquote-actions').forEach(function (form) {
+      form.oninput = function (ev) {
+        if (connection !== S) return;
+        var name = ev.target.name;
+        if (name !== 'status' && name !== 'unit_price') return;
+        var id = form.dataset.quoteId;
+        var draft = quoteDrafts.get(id) || {};
+        draft[name] = ev.target.value;
+        quoteDrafts.set(id, draft);
+      };
       form.onsubmit = function (ev) {
         ev.preventDefault();
         return saveQuote(connection, form.dataset.quoteId, form.elements.status.value, form.elements.unit_price.value);
@@ -1943,6 +1958,7 @@
     state.supplierQuotes = [];
     state.supplierQuotesNotice = '';
     pendingQuoteSaves = new Set();
+    quoteDrafts.clear();
     quoteError('');
     localStorage.setItem('ssp_dash_cfg', JSON.stringify({ url: S.url, key: S.key }));
     return load();
