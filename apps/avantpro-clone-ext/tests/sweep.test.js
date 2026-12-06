@@ -288,6 +288,31 @@ test('only the active tab can report from an exact same-shop storefront redirect
   assert.equal(report.results[search].seen[10], 3);
 });
 
+test('only the current queued PDP in the sweep tab can request scrolling', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  const context = (sender) => browser.internal({ type: 'SSP_SWEEP_PDP_CONTEXT' }, sender);
+  await browser.message({ type: 'SSP_SWEEP', urls: [first, second] });
+  assert.equal((await context()).allowed, true);
+  const redirected = 'https://shopee.com.br/Produto-i.1.10';
+  assert.equal((await context({ url: redirected })).allowed, true);
+  for (const sender of [
+    { tab: { id: 999 }, url: redirected },
+    { frameId: 1, url: redirected },
+    { url: redirected.replace('.1.10', '.2.10') },
+    { url: second },
+    { url: shopListing(1) },
+    { url: 'https://shopee.com.br/verify/traffic?next=/product/1/10#ssp-sweep' }
+  ]) {
+    assert.equal((await context(sender)).allowed, false);
+  }
+  await browser.tick();
+  assert.equal((await context()).allowed, true);
+  assert.equal((await context({ url: redirected })).allowed, false);
+  await browser.tick();
+  assert.equal((await context({ url: second })).allowed, false);
+});
+
 test('only the deployed dashboard can read saved monthly diagnostics', async () => {
   const browser = fakeBrowser();
   browser.worker();

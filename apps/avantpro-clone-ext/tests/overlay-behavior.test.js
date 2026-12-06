@@ -44,7 +44,7 @@ function fixture(paused = false, href = product(2), scripts = [], sweepContext) 
       onMessage: { addListener: (fn) => { reply = fn; } },
       sendMessage: (msg, cb) => {
         messages.push(msg);
-        if (msg.type === 'SSP_SWEEP_CONTEXT') sweepContext?.(cb);
+        if (msg.type === 'SSP_SWEEP_CONTEXT' || msg.type === 'SSP_SWEEP_PDP_CONTEXT') sweepContext?.(cb);
       }
     } },
     MutationObserver: class { observe() {} },
@@ -69,6 +69,24 @@ function fixture(paused = false, href = product(2), scripts = [], sweepContext) 
 }
 
 const shopSearch = 'https://fixture.invalid/shop/1/search?sortBy=sales';
+
+test('only an authorized PDP sweep scrolls and it stops if the product page changes', () => {
+  const ordinary = fixture(false, product(2), [], (cb) => cb({ allowed: false }));
+  assert.equal(ordinary.intervals.has(900), false);
+
+  const swept = fixture(false, 'https://fixture.invalid/Produto-i.1.2', [], (cb) => cb({ allowed: true }));
+  assert.ok(swept.initial.some(({ type }) => type === 'SSP_SWEEP_PDP_CONTEXT'));
+  for (let step = 0; step < 10; step++) swept.intervals.get(900)();
+  assert.deepEqual(swept.scrolls, [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]);
+  assert.equal(swept.intervals.has(900), false);
+
+  const interrupted = fixture(false, product(2) + '#ssp-sweep', [], (cb) => cb({ allowed: true }));
+  interrupted.intervals.get(900)();
+  interrupted.location.pathname = '/verify/traffic';
+  interrupted.intervals.get(900)();
+  assert.deepEqual(interrupted.scrolls, [100]);
+  assert.equal(interrupted.intervals.has(900), false);
+});
 
 test('only a marked shop search reports DOM matches, API sales, and errors', () => {
   const href = shopSearch + '#ssp-sweep';
