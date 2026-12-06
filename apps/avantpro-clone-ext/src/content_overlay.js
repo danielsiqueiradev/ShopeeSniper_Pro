@@ -580,6 +580,18 @@
     window.postMessage({ source: 'SSP_SWEEP_READY' }, '*');
   }
 
+  function authorizePdpSweep() {
+    var pathname = window.location?.pathname;
+    if (!parseIds(pathname)) return;
+    function isSamePage() { return window.location.pathname === pathname; }
+    try {
+      chrome.runtime.sendMessage({ type: 'SSP_SWEEP_PDP_CONTEXT' }, function (reply) {
+        if (chrome.runtime.lastError || !reply?.allowed || !isSamePage()) return;
+        scrollForLazyContent(null, isSamePage);
+      });
+    } catch (e) {}
+  }
+
   function refreshTopBar() {
     if (!hasProductGrid() || items.size === 0) return;
     var bar = document.getElementById('ssp-topbar');
@@ -1805,5 +1817,6 @@
   safeSend({ type: 'SSP_TRACK_LIST' });
   schedulePaint();
   if (sweepShop) startShopSearchSweep();
-  else authorizeRedirectedSweep();
+  else if (redirectedSweepShop(window.location)) authorizeRedirectedSweep();
+  else authorizePdpSweep();
 })();

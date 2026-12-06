@@ -39,6 +39,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'SSP_SWEEP_PDP_CONTEXT') {
+    withSweep(async () => {
+      const active = (await chrome.storage.session.get(SWEEP_KEY))[SWEEP_KEY];
+      sendResponse({ allowed: isSweepPdpSender(active, sender) });
+    }).catch((e) => { logSweepError(e); sendResponse({ allowed: false }); });
+    return true;
+  }
+
   if (msg.type === 'SSP_SWEEP_OBSERVED') {
     withSweep(() => recordSweepObservation(msg, sender))
       .then(() => sendResponse({ ok: true }))
@@ -231,6 +239,20 @@ function sweepSenderShop(active, sender) {
       (landed.search === '?shop=' + shopId + '&sortBy=sales' ||
        landed.search === '?sortBy=sales&shop=' + shopId)) return shopId;
   return null;
+}
+
+function isSweepPdpSender(active, sender) {
+  if (!active || sender.tab?.id !== active.tabId || sender.frameId !== 0) return false;
+  const expected = sweepPdpKey(active.url);
+  return Boolean(expected && expected === sweepPdpKey(sender.url));
+}
+
+function sweepPdpKey(value) {
+  if (!isSweepUrl(value)) return null;
+  const url = new URL(value);
+  const ids = url.pathname.match(/^\/product\/(\d+)\/(\d+)\/?$/) ||
+    url.pathname.match(/^\/[^/]+-i\.(\d+)\.(\d+)\/?$/);
+  return ids ? url.origin + '/' + ids[1] + '/' + ids[2] : null;
 }
 
 async function recordSweepObservation(msg, sender) {
