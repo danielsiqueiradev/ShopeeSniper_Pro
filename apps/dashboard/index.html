@@ -113,7 +113,15 @@
   .pcard .muted, .pquote .muted { font-size:10px; }
   .pquote { overflow-wrap:anywhere; }
   .pquote ul { list-style:none; margin:6px 0 0; padding:0; }
-  .pquote li + li { margin-top:4px; }
+  .pquote li + li { margin-top:8px; }
+  .pquote-actions { display:flex; flex-wrap:wrap; gap:4px; margin-top:3px; }
+  .pquote-actions input, .pquote-actions select, .pquote-actions button {
+    background:var(--panel); color:var(--txt); border:1px solid var(--line);
+    border-radius:4px; padding:3px 5px; font-size:11px; }
+  .pquote-actions button { cursor:pointer; }
+  .pquote-price { flex-basis:100%; }
+  .pquote-price input { width:8em; }
+  .pquote-actions :disabled { opacity:.6; cursor:wait; }
 </style>
 </head>
 <body>
@@ -214,7 +222,8 @@
 
   <section id="sec-pipe" hidden>
     <p class="muted">O status dos itens trackados vem da ficha (📋 na lista).
-      Pedidos de cotação a fornecedores aparecem em Cotando mesmo sem item trackado.</p>
+      Para registrar um preço unitário ou mudar de etapa, edite a cotação do fornecedor e clique em Salvar.</p>
+    <div id="pipe-err" class="err" role="alert" hidden></div>
     <div class="pipe" id="pipe"></div>
   </section>
 
@@ -321,15 +330,17 @@
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  async function sb(path, opts) {
+  async function sb(path, opts, connection) {
     opts = opts || {};
-    var h = { apikey: S.key, Authorization: 'Bearer ' + S.key };
+    connection = connection || S;
+    var h = { apikey: connection.key, Authorization: 'Bearer ' + connection.key };
     if (opts.body) h['Content-Type'] = 'application/json';
     if (opts.headers) { Object.assign(h, opts.headers); delete opts.headers; }
-    var r = await fetch(S.url + '/rest/v1' + path,
+    var r = await fetch(connection.url + '/rest/v1' + path,
                         Object.assign({ headers: h }, opts));
     if (!r.ok) {
       var error = new Error('HTTP ' + r.status + ' em ' + path.split('?')[0]);
+      error.status = r.status;
       if (r.status === 400 || r.status === 404) {
         var detail = await r.json().catch(function () { return null; });
         error.code = detail && detail.code;
@@ -365,10 +376,21 @@
   }
 
   // ---------- carrega dados ----------
-  async function loadSupplierQuotes() {
+  function missingQuoteFields(e) {
+    return e.code === '42703' || e.code === 'PGRST204';
+  }
+
+  async function loadSupplierQuotes(connection) {
+    var fields = '/supplier_quotes?select=id,product_name,supplier_name,channel,notes';
+    var order = '&order=product_name.asc.nullslast,supplier_name.asc';
     try {
-      return { rows: await sb('/supplier_quotes?select=product_name,supplier_name,channel,notes' +
-                              '&order=product_name.asc.nullslast,supplier_name.asc'), notice: '' };
+      try {
+        return { rows: await sb(fields + ',status,unit_price' + order, null, connection), notice: '' };
+      } catch (e) {
+        if (!missingQuoteFields(e)) throw e;
+        return { rows: await sb(fields + order, null, connection),
+                 notice: 'Para editar cotações, aplique a migration 020_supplier_quote_status.sql.' };
+      }
     } catch (e) {
       return { rows: [], notice: e.code === 'PGRST205' || e.code === '42P01'
         ? 'Cotações de fornecedores ainda não configuradas.'
@@ -392,13 +414,16 @@
 
   async function load() {
     err('Carregando…');
+    var connection = S;
     var loaded = await Promise.all([
       sb('/tracked_items?select=item_id,shop_id,name,ean,created_at&order=created_at.desc&limit=500'),
-      loadSupplierQuotes()
+      loadSupplierQuotes(connection)
     ]);
     state.trk = loaded[0];
-    state.supplierQuotes = loaded[1].rows;
-    state.supplierQuotesNotice = loaded[1].notice;
+    if (connection === S) {
+      state.supplierQuotes = loaded[1].rows;
+      state.supplierQuotesNotice = loaded[1].notice;
+    }
     var ids = state.trk.map(function (t) { return t.item_id; });
     var snaps = [], prods = [], costs = [];
     state.skuCounts = {};
@@ -961,33 +986,141 @@
   }
 
   // ---------- pipeline ----------
-  function supplierQuoteCards() {
+  var PIPE_STAGES = { observando: '👁 Observando', cotando: '📋 Cotando',
+                      teste: '🧪 Teste', escalando: '🚀 Escalando', cortado: '✂️ Cortado' };
+  var pendingQuoteSaves = new Set();
+  var quoteDrafts = new Map();
+
+  function quoteForm(q) {
+    if (!q.status) return '';
+    var pending = pendingQuoteSaves.has(String(q.id));
+    var draft = quoteDrafts.get(String(q.id)) || {};
+    var selected = draft.status ? draft.status.input : q.status;
+    var price = draft.unit_price ? draft.unit_price.input :
+      (q.unit_price == null ? '' : String(q.unit_price).replace('.', ','));
+    var options = Object.keys(PIPE_STAGES).map(function (status) {
+      return '<option value="' + status + '"' + (status === selected ? ' selected' : '') +
+        '>' + PIPE_STAGES[status] + '</option>';
+    }).join('');
+    return '<form class="pquote-actions" data-quote-id="' + html(q.id) + '">' +
+      '<label class="pquote-price">Preço unit. (R$) <input name="unit_price" inputmode="decimal" ' +
+      'value="' + html(price) + '"' +
+      (pending ? ' disabled' : '') + '></label>' +
+      '<select name="status" aria-label="Status da cotação de ' + html(q.supplier_name) + '"' +
+      (pending ? ' disabled' : '') + '>' + options + '</select>' +
+      '<button type="submit"' + (pending ? ' disabled>Salvando…' : '>Salvar') + '</button></form>';
+  }
+
+  function quoteError(message) {
+    var banner = $('#pipe-err');
+    banner.textContent = message;
+    banner.hidden = !message;
+  }
+
+  function parseQuotePrice(input) {
+    var text = input.trim();
+    if (!text) return null;
+    text = text.replace(/^R\$\s*/, '');
+    if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(text)) text = text.replace(/\./g, '');
+    if (!/^\d{1,10}(?:[.,]\d{1,2})?$/.test(text)) return NaN;
+    return Number(text.replace(',', '.'));
+  }
+
+  function quotePrice(q) {
+    return q.unit_price == null ? null : Number(q.unit_price);
+  }
+
+  function editQuoteDraft(id, name, input, savedValue) {
+    var draft = quoteDrafts.get(id) || {};
+    var base = draft[name] ? draft[name].base : savedValue;
+    var value = name === 'unit_price' ? parseQuotePrice(input) : input;
+    if (value === base) delete draft[name];
+    else draft[name] = { base: base, value: value, input: input };
+    if (Object.keys(draft).length) quoteDrafts.set(id, draft);
+    else quoteDrafts.delete(id);
+  }
+
+  async function saveQuote(connection, id) {
+    if (connection !== S) return;
+    var quote = state.supplierQuotes.find(function (q) { return String(q.id) === id; });
+    if (!quote || !quote.status || pendingQuoteSaves.has(id)) return;
+    quoteError('');
+    var draft = quoteDrafts.get(id) || {};
+    var changes = {};
+    if (draft.status && quote.status !== draft.status.value &&
+        Object.prototype.hasOwnProperty.call(PIPE_STAGES, draft.status.value)) changes.status = draft.status.value;
+    if (draft.unit_price) {
+      var price = draft.unit_price.value;
+      if (Number.isNaN(price)) {
+        quoteError('Informe um preço unitário em reais, não negativo e com até duas casas decimais.');
+        return;
+      }
+      if (quotePrice(quote) !== price) changes.unit_price = price;
+    }
+    if (!Object.keys(changes).length) {
+      quoteDrafts.delete(id);
+      return;
+    }
+    var pending = pendingQuoteSaves;
+    pending.add(id);
+    renderPipeline();
+    try {
+      var updated = await sb('/supplier_quotes?id=eq.' + encodeURIComponent(id) + '&select=id,status,unit_price', {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(changes)
+      }, connection);
+      if (connection !== S) return;
+      if (!updated || updated.length !== 1) {
+        quoteError('A cotação não foi salva. Atualize o Pipeline e tente novamente.');
+        return;
+      }
+      quoteDrafts.delete(id);
+      state.supplierQuotes.forEach(function (q) {
+        if (String(q.id) === id) {
+          q.status = updated[0].status;
+          q.unit_price = updated[0].unit_price;
+        }
+      });
+    } catch (e) {
+      if (connection !== S) return;
+      quoteError(missingQuoteFields(e) || e.status === 401 || e.status === 403
+        ? 'Não foi possível salvar a cotação. Confira se a migration 020_supplier_quote_status.sql foi aplicada.'
+        : 'Não foi possível salvar a cotação. Tente novamente.');
+    } finally {
+      pending.delete(id);
+      if (connection === S && state.view === 'pipe') renderPipeline();
+    }
+  }
+
+  function supplierQuoteCards(stage) {
     var groups = new Map();
     state.supplierQuotes.forEach(function (q) {
+      if ((q.status || 'cotando') !== stage) return;
       if (!groups.has(q.product_name)) groups.set(q.product_name, []);
       groups.get(q.product_name).push('<li>' + html(q.supplier_name) +
         ' <span class="muted">· ' + html(q.channel || 'Canal não informado') + '</span>' +
-        (q.notes ? '<br><span class="muted">' + html(q.notes) + '</span>' : '') + '</li>');
+        '<br><span class="muted">' + (q.unit_price == null ? 'Sem preço recebido' :
+          'Preço unit.: ' + brl(q.unit_price)) + '</span>' +
+        (q.notes ? '<br><span class="muted">' + html(q.notes) + '</span>' : '') +
+        quoteForm(q) + '</li>');
     });
     var cards = '';
     groups.forEach(function (quotes, product) {
       cards += '<div class="pquote"><b>' + html(product || 'Catálogo (sem produto definido)') +
-        '</b><br><span class="muted">Sem preço recebido</span><ul>' +
+        '</b><ul>' +
         quotes.join('') + '</ul></div>';
     });
-    if (state.supplierQuotesNotice) {
+    if (stage === 'cotando' && state.supplierQuotesNotice) {
       cards += '<span class="muted">' + html(state.supplierQuotesNotice) + '</span>';
     }
     return cards;
   }
 
   function renderPipeline() {
-    var cols = ['observando', 'cotando', 'teste', 'escalando', 'cortado'];
-    var labels = { observando: '👁 Observando', cotando: '📋 Cotando',
-                   teste: '🧪 Teste', escalando: '🚀 Escalando',
-                   cortado: '✂️ Cortado' };
+    var connection = S;
     var markup = '';
-    cols.forEach(function (c) {
+    Object.keys(PIPE_STAGES).forEach(function (c) {
       var cards = state.trk.filter(function (t) {
         return (state.costs[t.item_id] || {}).status === c;
       }).map(function (t) {
@@ -1001,13 +1134,29 @@
             (i.payback != null ? ' · payback ' + i.payback.toFixed(0) + 'd' : '') : '') +
           '</div>';
       }).join('');
-      if (c === 'cotando') cards += supplierQuoteCards();
-      markup += '<div class="pipe-col"><h4>' + labels[c] + '</h4>' +
+      cards += supplierQuoteCards(c);
+      markup += '<div class="pipe-col"><h4>' + PIPE_STAGES[c] + '</h4>' +
         (cards || '<span class="muted">—</span>') + '</div>';
     });
     $('#pipe').innerHTML = markup;
     document.querySelectorAll('.pcard').forEach(function (p) {
       p.onclick = function () { openFicha(p.dataset.ficha); };
+    });
+    document.querySelectorAll('.pquote-actions').forEach(function (form) {
+      var id = form.dataset.quoteId;
+      var quote = state.supplierQuotes.find(function (q) { return String(q.id) === id; });
+      if (!quote) return;
+      var saved = { status: quote.status, unit_price: quotePrice(quote) };
+      form.oninput = function (ev) {
+        if (connection !== S) return;
+        var name = ev.target.name;
+        if (name !== 'status' && name !== 'unit_price') return;
+        editQuoteDraft(id, name, ev.target.value, saved[name]);
+      };
+      form.onsubmit = function (ev) {
+        ev.preventDefault();
+        return saveQuote(connection, id);
+      };
     });
   }
 
@@ -1849,11 +1998,15 @@
   $('#cfg-url').value = S.url;
   $('#cfg-key').value = S.key;
   $('#cfg-save').onclick = function () {
-    S.url = $('#cfg-url').value.trim();
-    S.key = $('#cfg-key').value.trim();
+    S = { url: $('#cfg-url').value.trim(), key: $('#cfg-key').value.trim() };
+    state.supplierQuotes = [];
+    state.supplierQuotesNotice = '';
+    pendingQuoteSaves = new Set();
+    quoteDrafts.clear();
+    quoteError('');
     localStorage.setItem('ssp_dash_cfg', JSON.stringify({ url: S.url, key: S.key }));
     refreshLastCollection();
-    load();
+    return load();
   };
 
   load().catch(function (e) {
