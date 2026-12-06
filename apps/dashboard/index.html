@@ -133,6 +133,7 @@
   <span class="kpi"><b id="k-brecha">—</b><i>com brecha</i></span>
   <span class="kpi"><b id="k-quente">—</b><i>quentes 7d</i></span>
   <span class="kpi"><b id="k-snap">—</b><i>último snapshot</i></span>
+  <span class="kpi"><b id="k-coleta" role="status">verificando última coleta…</b></span>
 </header>
 
 <nav>
@@ -395,6 +396,20 @@
         ? 'Cotações de fornecedores ainda não configuradas.'
         : 'Não foi possível carregar as cotações de fornecedores.' };
     }
+  }
+
+  var lastCollectionRequest = 0;
+  async function refreshLastCollection() {
+    var request = ++lastCollectionRequest;
+    var updatedAt = NaN;
+    try {
+      var rows = await sb('/monitored_products?select=updated_at&order=updated_at.desc&limit=1');
+      updatedAt = Date.parse(rows[0]?.updated_at);
+    } catch (e) {}
+    if (request !== lastCollectionRequest) return;
+    var hours = Math.floor((Date.now() - updatedAt) / 3600000);
+    $('#k-coleta').textContent = !Number.isFinite(hours) ? 'última coleta indisponível'
+      : hours < 1 ? 'última coleta há menos de 1 h' : 'última coleta há ' + hours + ' h';
   }
 
   async function load() {
@@ -1946,6 +1961,7 @@
   });
   $('#btn-refresh').onclick = function () {
     state.oppsRequest = null;
+    refreshLastCollection();
     return load().then(function () {
       if (state.view === 'opps') return renderOpps();
     });
@@ -1989,12 +2005,17 @@
     quoteDrafts.clear();
     quoteError('');
     localStorage.setItem('ssp_dash_cfg', JSON.stringify({ url: S.url, key: S.key }));
+    refreshLastCollection();
     return load();
   };
 
   load().catch(function (e) {
     err('Falha ao carregar: ' + e.message + ' — confere a aba ⚙️ Conexão');
   });
+  refreshLastCollection();
+  setInterval(function () {
+    if (!document.hidden) refreshLastCollection();
+  }, 300000);
 })();
 </script>
 </body>

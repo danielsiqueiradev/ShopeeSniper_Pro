@@ -18,7 +18,7 @@ function dashboard(fetch) {
   }
   const app = runInNewContext(
     script.split('// ---------- UI ----------')[0] +
-      'return { sb, state, itemInfo, renderTracked, renderPipeline, renderKpis }; })();',
+      'return { sb, state, itemInfo, renderTracked, renderPipeline, renderKpis, refreshLastCollection }; })();',
     {
       Date: TestDate, fetch, setInterval() {},
       document: { querySelector: node, querySelectorAll: () => [] }
@@ -52,6 +52,36 @@ test('empty successful PostgREST list reads return empty arrays', async () => {
   for (const rows of [tracked, opportunities]) {
     assert.ok(Array.isArray(rows));
     assert.equal(rows.length, 0);
+  }
+});
+
+test('last collection uses the newest global update even without tracked items', async () => {
+  const requests = [];
+  let updatedAt = '2026-01-14T01:45:00Z';
+  const app = dashboard(async (url, opts) => {
+    requests.push([new URL(url).pathname + new URL(url).search, opts.method || 'GET']);
+    return new Response(JSON.stringify([{ updated_at: updatedAt }]));
+  });
+  assert.equal(app.state.trk.length, 0);
+  await app.refreshLastCollection();
+  assert.deepEqual(requests, [
+    ['/rest/v1/monitored_products?select=updated_at&order=updated_at.desc&limit=1', 'GET']
+  ]);
+  assert.equal(app.node('#k-coleta').textContent, 'última coleta há 34 h');
+  updatedAt = '2026-01-15T11:59:00Z';
+  await app.refreshLastCollection();
+  assert.equal(app.node('#k-coleta').textContent, 'última coleta há menos de 1 h');
+});
+
+test('last collection is unavailable on empty, invalid or failed reads', async () => {
+  for (const response of [
+    new Response('[]'),
+    new Response('[{"updated_at":null}]'),
+    new Response(null, { status: 503 })
+  ]) {
+    const app = dashboard(async () => response);
+    await app.refreshLastCollection();
+    assert.equal(app.node('#k-coleta').textContent, 'última coleta indisponível');
   }
 });
 
