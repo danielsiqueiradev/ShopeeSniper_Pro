@@ -22,19 +22,30 @@ CREATE INDEX IF NOT EXISTS idx_snapshots_item_sold30_date
     ON public.product_daily_snapshots (item_id, snapshot_date DESC)
     WHERE sold_30_days IS NOT NULL;
 
+CREATE INDEX IF NOT EXISTS idx_snapshots_item_sold30_floor_date
+    ON public.product_daily_snapshots (item_id, snapshot_date DESC)
+    WHERE sold_30_days_floor IS NOT NULL;
+
 CREATE OR REPLACE VIEW public.vw_breach_opportunities AS
 WITH latest AS (
     SELECT DISTINCT ON (item_id)
-        item_id, snapshot_date, price, stock, sold_30_days,
+        item_id, snapshot_date, price, stock, sold_30_days, sold_30_days_floor,
         historical_sold, rating_star
     FROM public.product_daily_snapshots
     ORDER BY item_id, snapshot_date DESC
 ),
 latest_sold AS (
     SELECT DISTINCT ON (item_id)
-        item_id, sold_30_days
+        item_id, snapshot_date, sold_30_days
     FROM public.product_daily_snapshots
     WHERE sold_30_days IS NOT NULL
+    ORDER BY item_id, snapshot_date DESC
+),
+latest_floor AS (
+    SELECT DISTINCT ON (item_id)
+        item_id, snapshot_date, sold_30_days_floor
+    FROM public.product_daily_snapshots
+    WHERE sold_30_days_floor IS NOT NULL
     ORDER BY item_id, snapshot_date DESC
 ),
 effective AS (
@@ -43,11 +54,18 @@ effective AS (
         l.snapshot_date,
         l.price,
         l.stock,
-        COALESCE(l.sold_30_days, ls.sold_30_days) AS sold_30_days,
+        CASE
+            WHEN l.sold_30_days IS NOT NULL THEN l.sold_30_days
+            WHEN lf.sold_30_days_floor IS NOT NULL
+             AND (ls.snapshot_date IS NULL OR lf.snapshot_date >= ls.snapshot_date)
+                THEN NULL
+            ELSE ls.sold_30_days
+        END AS sold_30_days,
         l.historical_sold,
         l.rating_star
     FROM latest l
     LEFT JOIN latest_sold ls ON ls.item_id = l.item_id
+    LEFT JOIN latest_floor lf ON lf.item_id = l.item_id
 ),
 velo AS (
     SELECT
