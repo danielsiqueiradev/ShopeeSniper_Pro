@@ -209,6 +209,10 @@
     return it.historical_sold ?? it.snapshot_historical_sold;
   }
 
+  function currentStock(it) {
+    return it.stock ?? it.snapshot_stock;
+  }
+
   function lifetimeVelocity(it) {
     var age = it.age_days;
     return age ? ((lifetimeSales(it) ?? 0) / Math.max(age, 1)).toFixed(1) : '—';
@@ -1331,7 +1335,7 @@
       if (!s) return;
       if (it) {
         if (s.sold_30_days != null) it.snapshot_sold_30_days = s.sold_30_days;
-        if (it.stock == null && s.stock != null) it.stock = s.stock;
+        if (s.stock != null) it.snapshot_stock = s.stock;
         if (s.historical_sold != null) it.snapshot_historical_sold = s.historical_sold;
       }
       var drawer = document.getElementById('ssp-drawer');
@@ -1344,9 +1348,10 @@
       var price = it ? (it.price || it.price_min || s.price || 0)
                      : (s.price || 0);
       var s30 = it ? monthlySales(it) : s.sold_30_days;
+      var stkVal = it ? currentStock(it) : s.stock;
       if (vol && s30 != null) vol.textContent = n(s30);
       if (rev && s30 != null && price) rev.textContent = brl(s30 * price);
-      if (stk && s.stock != null) stk.textContent = n(s.stock);
+      if (stk && stkVal != null) stk.textContent = n(stkVal);
       if (vel && s30 != null) {
         var age2 = it && it.age_days;
         var win2 = age2 != null ? Math.min(30, Math.max(age2, 1)) : 30;
@@ -1674,7 +1679,7 @@
         '<span>⭐ ' + (rating != null ? rating.toFixed(1) : '—') +
           (rcount ? ' (' + n(rcount) + ')' : '') + '</span>' +
         '<span>📦 <b id="ssp-pd-stock">' +
-          (it.stock != null ? n(it.stock) : '—') + '</b> un.</span>' +
+          (currentStock(it) != null ? n(currentStock(it)) : '—') + '</b> un.</span>' +
         '<span>⚡ <b id="ssp-pd-vel">' + escapeHTML(vel30 || '—') + '</b>/d (' +
           win + 'd) vs <b id="ssp-pd-vlife">' + velLife +
           '</b>/d</span>' +
@@ -1795,7 +1800,7 @@
       var rating = (it.item_rating && it.item_rating.rating_star) || '';
       return [it.itemid, it.shopid, '"' + String(it.name || '').replace(/"/g, '""') + '"',
         it.price || it.price_min || '', monthlySales(it) ?? '', lifetimeSales(it) || '',
-        it.stock != null ? it.stock : '', it.created_date || '', it.age_days != null ? it.age_days : '',
+        currentStock(it) != null ? currentStock(it) : '', it.created_date || '', it.age_days != null ? it.age_days : '',
         rating, isTracked(it.itemid || it.item_id) ? 1 : 0].join(';');
     }).join('\n');
     var blob = new Blob(['﻿' + head + rows], { type: 'text/csv;charset=utf-8' });
