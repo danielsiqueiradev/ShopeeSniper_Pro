@@ -453,12 +453,10 @@ async function ingest(route, payload, sender) {
   const c = await cfg();
   const pdpTargetId = await sweepPdpTargetItemId(sender);
   let items = extractForRpc(payload, route);
-  let backendRoute = route;
   let backendPayload = payload;
   if (pdpTargetId) {
     items = items.filter((i) => String(i.itemid) === pdpTargetId);
     if (!items.length) return;
-    backendRoute = 'overlay/normalized-items';
     backendPayload = { items };
   } else if (route === SEARCH_ITEMS_ROUTE) {
     const data = payload?.data || payload;
@@ -468,7 +466,7 @@ async function ingest(route, payload, sender) {
     }
   }
   const backend = postBackend({
-    route: backendRoute, payload: backendPayload,
+    route, payload: backendPayload,
     captured_at: Date.now() / 1000
   }, c);
   const snapshots = c.supabaseUrl && c.supabaseKey ? writeSnapshots(c, items) : Promise.resolve();

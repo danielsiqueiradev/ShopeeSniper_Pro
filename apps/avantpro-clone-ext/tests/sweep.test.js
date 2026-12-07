@@ -354,7 +354,9 @@ test('a PDP sweep only ingests the target product and skips lazy recommendations
 
   const backend = browser.requests.filter(({ url }) => url.endsWith('/ingest/payload'));
   assert.equal(backend.length, 3);
-  assert.deepEqual(JSON.parse(backend[0].init.body).payload.items.map((i) => i.itemid), [10]);
+  const pdpBackendBody = JSON.parse(backend[0].init.body);
+  assert.equal(pdpBackendBody.route, '/api/v4/pdp/get_pc');
+  assert.deepEqual(pdpBackendBody.payload.items.map((i) => i.itemid), [10]);
 
   browser.requests.length = 0;
   browser.worker(true, true);
