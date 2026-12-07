@@ -412,15 +412,17 @@
       : hours < 1 ? 'última coleta há menos de 1 h' : 'última coleta há ' + hours + ' h';
   }
 
+  var supplierQuotesVersion = 0;
   async function load() {
     err('Carregando…');
     var connection = S;
+    var quotesVersion = ++supplierQuotesVersion;
     var loaded = await Promise.all([
       sb('/tracked_items?select=item_id,shop_id,name,ean,created_at&order=created_at.desc&limit=500'),
       loadSupplierQuotes(connection)
     ]);
     state.trk = loaded[0];
-    if (connection === S) {
+    if (connection === S && quotesVersion === supplierQuotesVersion) {
       state.supplierQuotes = loaded[1].rows;
       state.supplierQuotesNotice = loaded[1].notice;
     }
@@ -1075,6 +1077,7 @@
         quoteError('A cotação não foi salva. Atualize o Pipeline e tente novamente.');
         return;
       }
+      supplierQuotesVersion++;
       quoteDrafts.delete(id);
       state.supplierQuotes.forEach(function (q) {
         if (String(q.id) === id) {
