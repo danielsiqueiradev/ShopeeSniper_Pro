@@ -1,6 +1,16 @@
 -- Restaura o corpo da 013 no schema privado e a porta de acesso da 015.
 BEGIN;
 
+DO $migration$
+BEGIN
+IF EXISTS (
+    SELECT FROM pg_attribute
+    WHERE attrelid = 'public.product_daily_snapshots'::regclass
+      AND attname = 'sold_30_days_floor' AND NOT attisdropped
+) THEN
+    RETURN;
+END IF;
+
 CREATE OR REPLACE FUNCTION ssp_private.ingest_shopee_batch(payload JSONB)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -141,6 +151,8 @@ BEGIN
     );
 END;
 $$;
+END;
+$migration$;
 
 CREATE OR REPLACE FUNCTION public.ingest_shopee_batch(payload JSONB)
 RETURNS JSONB
