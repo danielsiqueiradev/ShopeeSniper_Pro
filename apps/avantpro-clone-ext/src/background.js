@@ -258,9 +258,19 @@ function sweepPdpKey(value) {
 async function sweepPdpTargetItemId(sender) {
   if (!sender?.tab?.id || sender.frameId !== 0) return null;
   const active = (await chrome.storage.session?.get?.(SWEEP_KEY))?.[SWEEP_KEY];
-  if (!isSweepPdpSender(active, sender)) return null;
-  const key = sweepPdpKey(active.url);
-  return key ? key.split('/').pop() : null;
+  if (isSweepPdpSender(active, sender)) {
+    const key = sweepPdpKey(active.url);
+    return key ? key.split('/').pop() : null;
+  }
+  if (!active && typeof sender.url === 'string' && sender.url.endsWith(SWEEP_TAB_HASH)) {
+    const senderKey = sweepPdpKey(sender.url);
+    if (!senderKey) return null;
+    const urls = await sweepUrls();
+    if (urls.length && sweepPdpKey(urls[0]) === senderKey) {
+      return senderKey.split('/').pop();
+    }
+  }
+  return null;
 }
 
 async function recordSweepObservation(msg, sender) {

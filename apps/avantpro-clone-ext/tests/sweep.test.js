@@ -355,6 +355,25 @@ test('a PDP sweep only ingests the target product and skips lazy recommendations
   const backend = browser.requests.filter(({ url }) => url.endsWith('/ingest/payload'));
   assert.equal(backend.length, 3);
   assert.deepEqual(JSON.parse(backend[0].init.body).payload.items.map((i) => i.itemid), [10]);
+
+  browser.requests.length = 0;
+  browser.worker(true, true);
+  const [restored] = [...browser.tabs.values()];
+  const restoredSender = { tab: restored, frameId: 0, url: restored.url };
+  browser.internal({
+    type: 'SSP_INGEST',
+    route: '/api/v4/recommend/recommend',
+    payload: { data: { items: [{ itemid: 99, shopid: 2, price: 30 }] } }
+  }, restoredSender);
+  browser.internal({
+    type: 'SSP_INGEST_ITEMS',
+    items: [{ itemid: 99, shopid: 2, price: 30 }, { itemid: 10, shopid: 1, price: 50 }]
+  }, restoredSender);
+  await flush();
+
+  const restoredRpc = browser.requests.filter(({ url }) => url.endsWith('/ingest_shopee_batch'));
+  assert.equal(restoredRpc.length, 1);
+  assert.deepEqual(JSON.parse(restoredRpc[0].init.body).payload.items.map((i) => i.itemid), [10]);
 });
 
 test('only the deployed dashboard can read saved monthly diagnostics', async () => {
