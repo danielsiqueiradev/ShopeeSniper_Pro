@@ -332,6 +332,11 @@ test('a PDP sweep only ingests the target product and skips lazy recommendations
     payload: { data: { items: [{ itemid: 99, shopid: 2, price: 30 }, { itemid: 100, shopid: 3, price: 40 }] } }
   }, sweepSender);
   browser.internal({
+    type: 'SSP_INGEST',
+    route: '/api/v4/pdp/get_pc',
+    payload: { data: { items: [{ itemid: 10, shopid: 1, price: 50 }, { itemid: 99, shopid: 2, price: 30 }] } }
+  }, sweepSender);
+  browser.internal({
     type: 'SSP_INGEST_ITEMS',
     items: [{ itemid: 99, shopid: 2, price: 30 }, { itemid: 10, shopid: 1, price: 50, normal_stock: 7 }]
   }, sweepSender);
@@ -342,9 +347,14 @@ test('a PDP sweep only ingests the target product and skips lazy recommendations
   await flush();
 
   const rpc = browser.requests.filter(({ url }) => url.endsWith('/ingest_shopee_batch'));
-  assert.equal(rpc.length, 2);
-  assert.deepEqual(JSON.parse(rpc[0].init.body).payload.items.map((i) => [i.itemid, i.stock]), [[10, 7]]);
-  assert.deepEqual(JSON.parse(rpc[1].init.body).payload.items.map((i) => i.itemid), [99]);
+  assert.equal(rpc.length, 3);
+  assert.deepEqual(JSON.parse(rpc[0].init.body).payload.items.map((i) => i.itemid), [10]);
+  assert.deepEqual(JSON.parse(rpc[1].init.body).payload.items.map((i) => [i.itemid, i.stock]), [[10, 7]]);
+  assert.deepEqual(JSON.parse(rpc[2].init.body).payload.items.map((i) => i.itemid), [99]);
+
+  const backend = browser.requests.filter(({ url }) => url.endsWith('/ingest/payload'));
+  assert.equal(backend.length, 3);
+  assert.deepEqual(JSON.parse(backend[0].init.body).payload.items.map((i) => i.itemid), [10]);
 });
 
 test('only the deployed dashboard can read saved monthly diagnostics', async () => {
