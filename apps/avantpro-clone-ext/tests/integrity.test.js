@@ -410,3 +410,47 @@ test('cleanup cannot remove an old pin synced after the score request began', as
   assert.deepEqual(Object.keys(browser.cache()), ['2']);
   assert.deepEqual(browser.outgoing.map(({ item }) => item.itemid), ['1']);
 });
+
+test('PDP ingest extracts stock from normal_stock, stock_info or models and historical_sold from product_review', async () => {
+  const browser = fixture(async () => ok([]));
+  await browser.message({
+    type: 'SSP_INGEST',
+    route: '/api/v4/pdp/get_pc',
+    payload: {
+      data: {
+        item: {
+          item_id: 101,
+          shop_id: 7,
+          price: 49.9,
+          models: [
+            { modelid: 1, name: 'P', price: 49.9, normal_stock: 12 },
+            { modelid: 2, name: 'M', price: 49.9, stock_info: { seller_stock: [{ stock: 8 }] } }
+          ]
+        },
+        product_review: { historical_sold: 340, rating_star: 4.7, total_rating_count: 85 }
+      }
+    }
+  });
+  await browser.message({
+    type: 'SSP_INGEST_ITEMS',
+    items: [
+      { itemid: 102, shopid: 7, normal_stock: 0, models: [{ modelid: 3, stock: 0 }] },
+      { itemid: 103, shopid: 7, stock_info: { total_stock: 25 } },
+      { itemid: 104, shopid: 7, models: [{ modelid: 4, name: 'sem estoque' }] }
+    ]
+  });
+  const rpc = browser.requests.filter(({ url }) => url.endsWith('/ingest_shopee_batch'));
+  assert.equal(rpc.length, 2);
+  const [pdpItem] = JSON.parse(rpc[0].init.body).payload.items;
+  assert.equal(pdpItem.itemid, 101);
+  assert.equal(pdpItem.stock, 20);
+  assert.equal(pdpItem.historical_sold, 340);
+  assert.equal(pdpItem.rating_star, 4.7);
+  assert.equal(pdpItem.rating_count, 85);
+  assert.deepEqual(pdpItem.models.map((m) => m.stock), [12, 8]);
+
+  const normalized = JSON.parse(rpc[1].init.body).payload.items;
+  assert.deepEqual(normalized.map((i) => [i.itemid, i.stock]), [
+    [102, 0], [103, 25], [104, null]
+  ]);
+});

@@ -469,6 +469,23 @@
       for (var k in node) walk(node[k], depth + 1, budget);
     }
     walk(p, 0, { n: 0 });
+    var review = p && p.data && p.data.product_review;
+    var pdpItem = p && p.data && p.data.item;
+    if (review && typeof review === 'object' && pdpItem && typeof pdpItem === 'object') {
+      var pid = pdpItem.itemid || pdpItem.item_id;
+      var target = pid && seen[pid];
+      if (target) {
+        if (target.historical_sold == null && review.historical_sold != null) {
+          target.historical_sold = review.historical_sold;
+        }
+        if (review.rating_star != null || review.total_rating_count != null) {
+          target.item_rating = Object.assign({}, target.item_rating, {
+            rating_star: (target.item_rating && target.item_rating.rating_star) ?? review.rating_star,
+            rating_count: (target.item_rating && target.item_rating.rating_count) ?? review.total_rating_count
+          });
+        }
+      }
+    }
     return out;
   }
 
@@ -538,7 +555,7 @@
     it.__fp = fp;
     ingestQueue.set(String(id), it);
   }
-  setInterval(function () {
+  function flushIngest() {
     if (!ingestQueue.size) return;
     var list = Array.from(ingestQueue.values());
     ingestQueue.clear();
@@ -546,7 +563,8 @@
       sentFp[String(it.itemid || it.item_id)] = it.__fp;
     });
     safeSend({ type: 'SSP_INGEST_ITEMS', items: list });
-  }, 5000);
+  }
+  setInterval(flushIngest, 5000);
 
   // ======================================================================
   // A) Top Niche Bar (páginas de busca)
@@ -587,7 +605,7 @@
     try {
       chrome.runtime.sendMessage({ type: 'SSP_SWEEP_PDP_CONTEXT' }, function (reply) {
         if (chrome.runtime.lastError || !reply?.allowed || !isSamePage()) return;
-        scrollForLazyContent(null, isSamePage);
+        scrollForLazyContent(flushIngest, isSamePage);
       });
     } catch (e) {}
   }

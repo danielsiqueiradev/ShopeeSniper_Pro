@@ -55,13 +55,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'SSP_INGEST') {
-    ingest(msg.route, msg.payload).catch(() => {});
+    ingest(msg.route, msg.payload, sender).catch(() => {});
     return; // fire & forget
   }
 
   if (msg.type === 'SSP_INGEST_ITEMS') {
     // itens já normalizados pelo overlay (API + SSR + DOM)
-    ingestItems(msg.items || []).catch(() => {});
+    ingestItems(msg.items || [], sender).catch(() => {});
     return;
   }
 
@@ -255,6 +255,14 @@ function sweepPdpKey(value) {
   return ids ? url.origin + '/' + ids[1] + '/' + ids[2] : null;
 }
 
+async function sweepPdpTargetItemId(sender) {
+  if (!sender?.tab?.id || sender.frameId !== 0) return null;
+  const active = (await chrome.storage.session?.get?.(SWEEP_KEY))?.[SWEEP_KEY];
+  if (!isSweepPdpSender(active, sender)) return null;
+  const key = sweepPdpKey(active.url);
+  return key ? key.split('/').pop() : null;
+}
+
 async function recordSweepObservation(msg, sender) {
   const active = (await chrome.storage.session.get(SWEEP_KEY))[SWEEP_KEY];
   if (!sweepSenderShop(active, sender)) return;
@@ -431,8 +439,14 @@ async function postBackend(body, config) {
   }
 }
 
-async function ingest(route, payload) {
+async function ingest(route, payload, sender) {
   const c = await cfg();
+  const pdpTargetId = await sweepPdpTargetItemId(sender);
+  let items = extractForRpc(payload, route);
+  if (pdpTargetId) {
+    items = items.filter((i) => String(i.itemid) === pdpTargetId);
+    if (!items.length) return;
+  }
   let backendPayload = payload;
   if (route === SEARCH_ITEMS_ROUTE) {
     const data = payload?.data || payload;
@@ -445,8 +459,56 @@ async function ingest(route, payload) {
     route, payload: backendPayload,
     captured_at: Date.now() / 1000
   }, c);
-  const items = c.supabaseUrl && c.supabaseKey ? extractForRpc(payload, route) : [];
-  await Promise.all([backend, writeSnapshots(c, items)]);
+  const snapshots = c.supabaseUrl && c.supabaseKey ? writeSnapshots(c, items) : Promise.resolve();
+  await Promise.all([backend, snapshots]);
+}
+
+function stockFromInfo(si) {
+  if (!si || typeof si !== 'object') return null;
+  for (const k of ['total', 'total_stock', 'available_stock', 'stock']) {
+    const v = scalar(si[k], 0);
+    if (v != null && v >= 0) return v;
+  }
+  for (const list of [si.seller_stock, si.shopee_stock, si.stock_list]) {
+    if (!Array.isArray(list) || !list.length) continue;
+    let sum = 0, found = false;
+    for (const entry of list) {
+      const v = scalar(entry?.stock, 0);
+      if (v != null && v >= 0) { sum += v; found = true; }
+    }
+    if (found) return sum;
+  }
+  return null;
+}
+
+function modelStock(m) {
+  if (!m || typeof m !== 'object') return null;
+  for (const k of ['stock', 'normal_stock', 'available_stock', 'total_stock']) {
+    const v = scalar(m[k], 0);
+    if (v != null && v >= 0) return v;
+  }
+  return stockFromInfo(m.stock_info);
+}
+
+function normalizeModels(models) {
+  if (!Array.isArray(models)) return models;
+  return models.map((m) => {
+    if (!m || typeof m !== 'object') return m;
+    const s = modelStock(m);
+    return s != null && m.stock == null ? { ...m, stock: s } : m;
+  });
+}
+
+function itemStock(i) {
+  const direct = modelStock(i);
+  if (direct != null) return direct;
+  if (!Array.isArray(i.models) || !i.models.length) return null;
+  let sum = 0, found = false;
+  for (const m of i.models) {
+    const v = modelStock(m);
+    if (v != null) { sum += v; found = true; }
+  }
+  return found ? sum : null;
 }
 
 // PDP (item/get, pdp/get_pc) traz `sold` = acumulado total; listagens
@@ -482,7 +544,19 @@ function extractForRpc(p, route) {
       ? data.items.map((i) => searchCardItem(i, isPdpShape))
       : data.items.map((i) => i.item_basic || i);
   } else if (data.item) {
-    list = [data.item];
+    const review = data.product_review && typeof data.product_review === 'object' ? data.product_review : null;
+    const item = { ...data.item };
+    if (item.historical_sold == null && review?.historical_sold != null) {
+      item.historical_sold = review.historical_sold;
+    }
+    if (review && (item.item_rating?.rating_star == null || item.item_rating?.rating_count == null)) {
+      item.item_rating = {
+        ...item.item_rating,
+        rating_star: item.item_rating?.rating_star ?? review.rating_star,
+        rating_count: item.item_rating?.rating_count ?? review.total_rating_count
+      };
+    }
+    list = [item];
   } else if (data.itemid || data.item_id) {
     list = [data];
   }
@@ -495,11 +569,11 @@ function extractForRpc(p, route) {
     catid: i.catid,
     image: i.image,
     price: i.price,
-    stock: i.stock,
+    stock: itemStock(i),
     ...soldFields(i),
     rating_star: (i.item_rating || {}).rating_star,
     rating_count: (i.item_rating || {}).rating_count,
-    models: i.models
+    models: normalizeModels(i.models)
   }));
 }
 
@@ -521,16 +595,18 @@ function mapForRpc(i) {
     catid: scalar(i.catid, i.catid && i.catid.length - 1), // path → folha
     image: i.image,
     price: scalar(i.price || i.price_min, 0),
-    stock: scalar(i.stock, 0),
+    stock: itemStock(i),
     ...soldFields(i),
     rating_star: scalar((i.item_rating || {}).rating_star || i.rating_star, 0),
     rating_count: scalar((i.item_rating || {}).rating_count || i.rating_count, 0),
-    models: i.models
+    models: normalizeModels(i.models)
   };
 }
 
-async function ingestItems(items) {
-  const mapped = items.map(mapForRpc).filter((i) => i.itemid);
+async function ingestItems(items, sender) {
+  const pdpTargetId = await sweepPdpTargetItemId(sender);
+  let mapped = items.map(mapForRpc).filter((i) => i.itemid);
+  if (pdpTargetId) mapped = mapped.filter((i) => String(i.itemid) === pdpTargetId);
   if (!mapped.length) return;
   const c = await cfg();
 
