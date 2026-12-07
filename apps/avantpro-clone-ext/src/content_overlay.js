@@ -996,7 +996,7 @@
       var rating = (it.item_rating && it.item_rating.rating_star) || 5;
       var sold = monthlySales(it) ?? 0;
       ok = ok && (sold > 100 && (rating < 4.7 ||
-                  (it.stock != null && it.stock < 10) || isIntl(it)));
+                  (currentStock(it) != null && currentStock(it) < 10) || isIntl(it)));
     }
     // 💎 Oportunidade = a tese de entrada: demanda provada + pelo
     // menos UMA fraqueza explorável do concorrente (mesmos sinais do
@@ -1060,7 +1060,7 @@
     else if (shop.response_rate != null && shop.response_rate < 70) w.meds++;
     if (shop.rating_star != null && shop.rating_star < 4.7) w.meds++;
     if (isIntl(it)) w.meds++;
-    if (it.stock != null && it.stock < 10) w.meds++;
+    if (currentStock(it) != null && currentStock(it) < 10) w.meds++;
     // anúncio novo vendendo = demanda quente não consolidada (brecha
     // de timing — o líder ainda não travou o ranking do nicho)
     var age = it.age_days, sold = monthlySales(it) ?? 0;
@@ -1074,7 +1074,7 @@
     var rat = it.item_rating && it.item_rating.rating_star;
     if (rat != null && rat < OPP.rating) chips.push('⭐ ' + rat.toFixed(1));
     if (isIntl(it)) chips.push('🌎 intl');
-    if (it.stock != null && it.stock < 10) chips.push('📦 ' + it.stock + ' un.');
+    if (currentStock(it) != null && currentStock(it) < 10) chips.push('📦 ' + currentStock(it) + ' un.');
     var sold = monthlySales(it) ?? 0;
     if (sold >= OPP.minSold && chips.length) chips.unshift('⚔️ entra');
     return chips;
@@ -1230,7 +1230,7 @@
       '<span>⚡ ' + escapeHTML(vel30) + velLbl + ' vs ' + velLife + '/d</span></div>' +
       '<div class="ssp-row"><span>💰 30d: ' + escapeHTML(brl(rev30)) + '</span>' +
       '<span>⭐ ' + starTxt + (rcount ? ' (' + n(rcount) + ')' : '') + '</span>' +
-      '<span>📦 ' + n(it.stock) + ' un.</span></div>' +
+      '<span>📦 ' + n(currentStock(it)) + ' un.</span></div>' +
       '<div class="ssp-row ssp-profit"><span>🧮 Pós-Shopee: ' + brl(gross) + '</span></div>' +
       '<div class="ssp-row ssp-cmv"><span>🎯 CMV Teto (20%): ' + brl(cmv) + '</span></div>' +
       breachRow +
