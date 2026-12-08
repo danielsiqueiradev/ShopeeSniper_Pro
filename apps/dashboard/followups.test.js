@@ -232,6 +232,36 @@ test('saving a supplier quote moves only that supplier and persists on refresh',
   assert.equal(writes, 1);
 });
 
+test('a refresh started before a successful quote save cannot restore the old quote', async () => {
+  const quote = { id: 1, supplier_name: 'Mega Toys', status: 'cotando', unit_price: null };
+  let finishRead;
+  let reads = 0;
+  const app = dashboard(async (url, opts) => {
+    if (!url.includes('/supplier_quotes?')) return Response.json([]);
+    if (opts.method === 'PATCH') {
+      Object.assign(quote, JSON.parse(opts.body));
+      return Response.json([quote]);
+    }
+    const response = Response.json([quote]);
+    if (++reads === 2) return new Promise((resolve) => { finishRead = () => resolve(response); });
+    return response;
+  });
+  const form = { dataset: { quoteId: '1' }, elements: { status: { value: 'cotando' }, unit_price: { value: '' } } };
+  app.quoteForms.push(form);
+  await app.load();
+  app.tabs[2].onclick();
+  const refresh = app.node('#btn-refresh').onclick();
+  editQuote(form, 'status', 'teste');
+  editQuote(form, 'unit_price', '12,35');
+  await form.onsubmit({ preventDefault() {} });
+  const pipe = app.node('#pipe');
+  const saved = /Teste<\/h4>[^]*Mega Toys[^]*value="12,35"[^]*value="teste" selected/;
+  assert.match(pipe.innerHTML, saved);
+  finishRead();
+  await refresh;
+  assert.match(pipe.innerHTML, saved);
+});
+
 test('denied and empty quote updates leave the supplier in its original stage', async () => {
   const responses = [Response.json({ code: '42501' }, { status: 403 }), Response.json([])];
   const app = dashboard(async (url, opts) => {
