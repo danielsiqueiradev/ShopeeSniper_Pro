@@ -209,6 +209,10 @@
     return it.historical_sold ?? it.snapshot_historical_sold;
   }
 
+  function currentStock(it) {
+    return it.stock ?? it.snapshot_stock;
+  }
+
   function lifetimeVelocity(it) {
     var age = it.age_days;
     return age ? ((lifetimeSales(it) ?? 0) / Math.max(age, 1)).toFixed(1) : '—';
@@ -469,6 +473,23 @@
       for (var k in node) walk(node[k], depth + 1, budget);
     }
     walk(p, 0, { n: 0 });
+    var review = p && p.data && p.data.product_review;
+    var pdpItem = p && p.data && p.data.item;
+    if (review && typeof review === 'object' && pdpItem && typeof pdpItem === 'object') {
+      var pid = pdpItem.itemid || pdpItem.item_id;
+      var target = pid && seen[pid];
+      if (target) {
+        if (target.historical_sold == null && review.historical_sold != null) {
+          target.historical_sold = review.historical_sold;
+        }
+        if (review.rating_star != null || review.total_rating_count != null) {
+          target.item_rating = Object.assign({}, target.item_rating, {
+            rating_star: (target.item_rating && target.item_rating.rating_star) ?? review.rating_star,
+            rating_count: (target.item_rating && target.item_rating.rating_count) ?? review.total_rating_count
+          });
+        }
+      }
+    }
     return out;
   }
 
@@ -538,7 +559,7 @@
     it.__fp = fp;
     ingestQueue.set(String(id), it);
   }
-  setInterval(function () {
+  function flushIngest() {
     if (!ingestQueue.size) return;
     var list = Array.from(ingestQueue.values());
     ingestQueue.clear();
@@ -546,7 +567,8 @@
       sentFp[String(it.itemid || it.item_id)] = it.__fp;
     });
     safeSend({ type: 'SSP_INGEST_ITEMS', items: list });
-  }, 5000);
+  }
+  setInterval(flushIngest, 5000);
 
   // ======================================================================
   // A) Top Niche Bar (páginas de busca)
@@ -587,7 +609,7 @@
     try {
       chrome.runtime.sendMessage({ type: 'SSP_SWEEP_PDP_CONTEXT' }, function (reply) {
         if (chrome.runtime.lastError || !reply?.allowed || !isSamePage()) return;
-        scrollForLazyContent(null, isSamePage);
+        scrollForLazyContent(flushIngest, isSamePage);
       });
     } catch (e) {}
   }
@@ -974,7 +996,7 @@
       var rating = (it.item_rating && it.item_rating.rating_star) || 5;
       var sold = monthlySales(it) ?? 0;
       ok = ok && (sold > 100 && (rating < 4.7 ||
-                  (it.stock != null && it.stock < 10) || isIntl(it)));
+                  (currentStock(it) != null && currentStock(it) < 10) || isIntl(it)));
     }
     // 💎 Oportunidade = a tese de entrada: demanda provada + pelo
     // menos UMA fraqueza explorável do concorrente (mesmos sinais do
@@ -1038,7 +1060,7 @@
     else if (shop.response_rate != null && shop.response_rate < 70) w.meds++;
     if (shop.rating_star != null && shop.rating_star < 4.7) w.meds++;
     if (isIntl(it)) w.meds++;
-    if (it.stock != null && it.stock < 10) w.meds++;
+    if (currentStock(it) != null && currentStock(it) < 10) w.meds++;
     // anúncio novo vendendo = demanda quente não consolidada (brecha
     // de timing — o líder ainda não travou o ranking do nicho)
     var age = it.age_days, sold = monthlySales(it) ?? 0;
@@ -1052,7 +1074,7 @@
     var rat = it.item_rating && it.item_rating.rating_star;
     if (rat != null && rat < OPP.rating) chips.push('⭐ ' + rat.toFixed(1));
     if (isIntl(it)) chips.push('🌎 intl');
-    if (it.stock != null && it.stock < 10) chips.push('📦 ' + it.stock + ' un.');
+    if (currentStock(it) != null && currentStock(it) < 10) chips.push('📦 ' + currentStock(it) + ' un.');
     var sold = monthlySales(it) ?? 0;
     if (sold >= OPP.minSold && chips.length) chips.unshift('⚔️ entra');
     return chips;
@@ -1208,7 +1230,7 @@
       '<span>⚡ ' + escapeHTML(vel30) + velLbl + ' vs ' + velLife + '/d</span></div>' +
       '<div class="ssp-row"><span>💰 30d: ' + escapeHTML(brl(rev30)) + '</span>' +
       '<span>⭐ ' + starTxt + (rcount ? ' (' + n(rcount) + ')' : '') + '</span>' +
-      '<span>📦 ' + n(it.stock) + ' un.</span></div>' +
+      '<span>📦 ' + n(currentStock(it)) + ' un.</span></div>' +
       '<div class="ssp-row ssp-profit"><span>🧮 Pós-Shopee: ' + brl(gross) + '</span></div>' +
       '<div class="ssp-row ssp-cmv"><span>🎯 CMV Teto (20%): ' + brl(cmv) + '</span></div>' +
       breachRow +
@@ -1313,7 +1335,7 @@
       if (!s) return;
       if (it) {
         if (s.sold_30_days != null) it.snapshot_sold_30_days = s.sold_30_days;
-        if (it.stock == null && s.stock != null) it.stock = s.stock;
+        if (s.stock != null) it.snapshot_stock = s.stock;
         if (s.historical_sold != null) it.snapshot_historical_sold = s.historical_sold;
       }
       var drawer = document.getElementById('ssp-drawer');
@@ -1326,9 +1348,10 @@
       var price = it ? (it.price || it.price_min || s.price || 0)
                      : (s.price || 0);
       var s30 = it ? monthlySales(it) : s.sold_30_days;
+      var stkVal = it ? currentStock(it) : s.stock;
       if (vol && s30 != null) vol.textContent = n(s30);
       if (rev && s30 != null && price) rev.textContent = brl(s30 * price);
-      if (stk && s.stock != null) stk.textContent = n(s.stock);
+      if (stk && stkVal != null) stk.textContent = n(stkVal);
       if (vel && s30 != null) {
         var age2 = it && it.age_days;
         var win2 = age2 != null ? Math.min(30, Math.max(age2, 1)) : 30;
@@ -1656,7 +1679,7 @@
         '<span>⭐ ' + (rating != null ? rating.toFixed(1) : '—') +
           (rcount ? ' (' + n(rcount) + ')' : '') + '</span>' +
         '<span>📦 <b id="ssp-pd-stock">' +
-          (it.stock != null ? n(it.stock) : '—') + '</b> un.</span>' +
+          (currentStock(it) != null ? n(currentStock(it)) : '—') + '</b> un.</span>' +
         '<span>⚡ <b id="ssp-pd-vel">' + escapeHTML(vel30 || '—') + '</b>/d (' +
           win + 'd) vs <b id="ssp-pd-vlife">' + velLife +
           '</b>/d</span>' +
@@ -1777,7 +1800,7 @@
       var rating = (it.item_rating && it.item_rating.rating_star) || '';
       return [it.itemid, it.shopid, '"' + String(it.name || '').replace(/"/g, '""') + '"',
         it.price || it.price_min || '', monthlySales(it) ?? '', lifetimeSales(it) || '',
-        it.stock != null ? it.stock : '', it.created_date || '', it.age_days != null ? it.age_days : '',
+        currentStock(it) != null ? currentStock(it) : '', it.created_date || '', it.age_days != null ? it.age_days : '',
         rating, isTracked(it.itemid || it.item_id) ? 1 : 0].join(';');
     }).join('\n');
     var blob = new Blob(['﻿' + head + rows], { type: 'text/csv;charset=utf-8' });

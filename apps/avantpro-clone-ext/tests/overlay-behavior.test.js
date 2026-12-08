@@ -425,23 +425,27 @@ test('PDP renders measured zero in volume, revenue and pace instead of the older
 test('a PDP snapshot is display-only and does not block a late current sales observation', () => {
   const browser = fixture(false, product(2) + '#ssp-sweep');
   browser.fields.set('#ssp-pd-vlife', { textContent: '—' });
-  browser.receive({ data: { item: { itemid: 2, price: 20, age_days: 10 } } });
+  browser.fields.set('#ssp-pd-stock', { textContent: '—' });
+  browser.receive({ data: { item: { itemid: 2, price: 20, age_days: 10, models: [{ modelid: 1, stock: 20 }] } } });
   browser.maybeRenderDrawer();
   assert.ok(browser.messages.some((msg) => msg.type === 'SSP_ITEM_STATS' && msg.itemid === '2'));
-  const snapshot = { type: 'SSP_ITEM_STATS_RESULT', itemid: '2', stats: { historical_sold: 40 } };
+  const snapshot = { type: 'SSP_ITEM_STATS_RESULT', itemid: '2', stats: { historical_sold: 40, stock: 5 } };
   browser.reply(snapshot);
   assert.equal(browser.fields.get('#ssp-pd-vlife').textContent, '4.0');
+  assert.equal(browser.fields.get('#ssp-pd-stock').textContent, '5');
 
   browser.flush();
   const batches = () => browser.messages.filter((msg) => msg.type === 'SSP_INGEST_ITEMS');
   assert.equal(batches().length, 1);
   assert.equal(batches()[0].items[0].historical_sold, undefined);
+  assert.equal(batches()[0].items[0].stock, undefined);
 
   browser.pdpSold.push({ innerText: '50 Vendidos' });
   browser.maybeRenderDrawer();
   browser.flush();
   assert.equal(batches().length, 2);
   assert.equal(batches()[1].items[0].historical_sold, 50);
+  assert.equal(batches()[1].items[0].stock, undefined);
   assert.match(browser.drawer().innerHTML, /id="ssp-pd-vlife">5\.0<\/b>/);
   browser.reply(snapshot);
   assert.equal(browser.fields.get('#ssp-pd-vlife').textContent, '5.0');

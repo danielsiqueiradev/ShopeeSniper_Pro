@@ -28,7 +28,7 @@ function fakeBrowser() {
   const local = storage();
   let session = storage(), alarm, onAlarm, onMessage, onInternal, onInstalled;
   let now = 0, nextTabId = 1;
-  const tabs = new Map(), visits = [], reloads = [];
+  const tabs = new Map(), visits = [], reloads = [], requests = [];
   const listen = (capture = () => {}) => ({ addListener: capture });
   function worker(browserRestart = false, restoreTabs = false) {
     if (browserRestart) {
@@ -43,6 +43,10 @@ function fakeBrowser() {
     }
     runInNewContext(background, {
       URL, Date: class extends Date { static now() { return now; } }, console,
+      fetch: async (url, init) => {
+        requests.push({ url, init });
+        return { ok: true, json: async () => ({}) };
+      },
       chrome: {
         storage: { local, session },
         runtime: {
@@ -92,7 +96,7 @@ function fakeBrowser() {
     if (alarm) onAlarm(alarm);
     return status();
   }
-  return { worker, message, status, tick, observe, internal, visits, reloads, tabs,
+  return { worker, message, status, tick, observe, internal, visits, reloads, tabs, requests,
     installed: (reason) => onInstalled({ reason }), hasAlarm: () => Boolean(alarm) };
 }
 
@@ -311,6 +315,67 @@ test('only the current queued PDP in the sweep tab can request scrolling', async
   assert.equal((await context({ url: redirected })).allowed, false);
   await browser.tick();
   assert.equal((await context({ url: second })).allowed, false);
+});
+
+test('a PDP sweep only ingests the target product and skips lazy recommendations', async () => {
+  const browser = fakeBrowser();
+  browser.worker();
+  await browser.message({ type: 'SSP_SWEEP', urls: [first] });
+  const [tab] = [...browser.tabs.values()];
+  const sweepSender = { tab, frameId: 0, url: 'https://shopee.com.br/Produto-i.1.10' };
+  const manualSender = { tab: { id: 999 }, frameId: 0, url: 'https://shopee.com.br/Produto-i.1.10' };
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  browser.internal({
+    type: 'SSP_INGEST',
+    route: '/api/v4/recommend/recommend',
+    payload: { data: { items: [{ itemid: 99, shopid: 2, price: 30 }, { itemid: 100, shopid: 3, price: 40 }] } }
+  }, sweepSender);
+  browser.internal({
+    type: 'SSP_INGEST',
+    route: '/api/v4/pdp/get_pc',
+    payload: { data: { items: [{ itemid: 10, shopid: 1, price: 50 }, { itemid: 99, shopid: 2, price: 30 }] } }
+  }, sweepSender);
+  browser.internal({
+    type: 'SSP_INGEST_ITEMS',
+    items: [{ itemid: 99, shopid: 2, price: 30 }, { itemid: 10, shopid: 1, price: 50, normal_stock: 7 }]
+  }, sweepSender);
+  browser.internal({
+    type: 'SSP_INGEST_ITEMS',
+    items: [{ itemid: 99, shopid: 2, price: 30 }]
+  }, manualSender);
+  await flush();
+
+  const rpc = browser.requests.filter(({ url }) => url.endsWith('/ingest_shopee_batch'));
+  assert.equal(rpc.length, 3);
+  assert.deepEqual(JSON.parse(rpc[0].init.body).payload.items.map((i) => i.itemid), [10]);
+  assert.deepEqual(JSON.parse(rpc[1].init.body).payload.items.map((i) => [i.itemid, i.stock]), [[10, 7]]);
+  assert.deepEqual(JSON.parse(rpc[2].init.body).payload.items.map((i) => i.itemid), [99]);
+
+  const backend = browser.requests.filter(({ url }) => url.endsWith('/ingest/payload'));
+  assert.equal(backend.length, 3);
+  const pdpBackendBody = JSON.parse(backend[0].init.body);
+  assert.equal(pdpBackendBody.route, '/api/v4/pdp/get_pc');
+  assert.deepEqual(pdpBackendBody.payload.items.map((i) => i.itemid), [10]);
+
+  browser.requests.length = 0;
+  browser.worker(true, true);
+  const [restored] = [...browser.tabs.values()];
+  const restoredSender = { tab: restored, frameId: 0, url: restored.url };
+  browser.internal({
+    type: 'SSP_INGEST',
+    route: '/api/v4/recommend/recommend',
+    payload: { data: { items: [{ itemid: 99, shopid: 2, price: 30 }] } }
+  }, restoredSender);
+  browser.internal({
+    type: 'SSP_INGEST_ITEMS',
+    items: [{ itemid: 99, shopid: 2, price: 30 }, { itemid: 10, shopid: 1, price: 50 }]
+  }, restoredSender);
+  await flush();
+
+  const restoredRpc = browser.requests.filter(({ url }) => url.endsWith('/ingest_shopee_batch'));
+  assert.equal(restoredRpc.length, 1);
+  assert.deepEqual(JSON.parse(restoredRpc[0].init.body).payload.items.map((i) => i.itemid), [10]);
 });
 
 test('only the deployed dashboard can read saved monthly diagnostics', async () => {
