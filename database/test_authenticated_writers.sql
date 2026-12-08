@@ -171,3 +171,28 @@ END $$;
 
 ROLLBACK;
 \echo 'Authenticated writer smoke test passed (identity gate, monthly floor, anon and service role)'
+
+\ir migrations/017_fix_private_ingest_batch.sql
+
+BEGIN;
+SET LOCAL ROLE anon;
+
+DO $$
+BEGIN
+    PERFORM public.ingest_shopee_batch('{"items":[{"itemid":990000019,"sold_30_days_floor":1000}]}');
+    IF NOT EXISTS (SELECT FROM public.product_daily_snapshots
+                   WHERE item_id = 990000019 AND snapshot_date = CURRENT_DATE
+                     AND sold_30_days_floor = 1000 AND sold_30_days IS NULL) THEN
+        RAISE EXCEPTION 'Replay da migration 017 removeu a ingestão de pisos mensais da 018';
+    END IF;
+
+    PERFORM public.ingest_shopee_batch('{"items":[{"itemid":990000019,"sold_30_days":1050}]}');
+    IF NOT EXISTS (SELECT FROM public.product_daily_snapshots
+                   WHERE item_id = 990000019 AND snapshot_date = CURRENT_DATE
+                     AND sold_30_days_floor IS NULL AND sold_30_days = 1050) THEN
+        RAISE EXCEPTION 'Replay da migration 017 removeu a substituição do piso pela contagem exata';
+    END IF;
+END $$;
+
+ROLLBACK;
+\echo 'Migration 017 replay preserves migration 018 monthly floors'
