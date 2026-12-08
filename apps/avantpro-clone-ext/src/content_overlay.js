@@ -1356,7 +1356,7 @@
     var els = document.querySelectorAll('div, span, button, section');
     for (var i = 0; i < els.length; i++) {
       var t = (els[i].innerText || '').trim();
-      var m = t.match(/^([\d.,]+)\s*(mil)?\s*[Vv]endidos?/);
+      var m = t.match(/^([\d.,]+)\s*(mil)?\s*vendidos?$/i);
       if (m) {
         var v = parseFloat(m[1].replace(/\./g, '').replace(',', '.'));
         return Math.round(v * (m[2] ? 1000 : 1));

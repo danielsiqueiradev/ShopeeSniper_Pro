@@ -422,6 +422,23 @@ test('PDP renders measured zero in volume, revenue and pace instead of the older
   }
 });
 
+test('PDP DOM ingestion ignores monthly labels and still accepts the lifetime label', () => {
+  const browser = fixture(false, product(2) + '#ssp-sweep');
+  browser.receive({ data: { item: { itemid: 2, price: 20 } } });
+  browser.pdpSold.push({ innerText: '212 Vendido/Mês' });
+  browser.maybeRenderDrawer();
+  browser.flush();
+  const batches = () => browser.messages.filter((msg) => msg.type === 'SSP_INGEST_ITEMS');
+  assert.equal(batches().length, 1);
+  assert.equal(batches()[0].items[0].historical_sold, undefined);
+
+  browser.pdpSold.push({ innerText: '42.443 Vendidos' });
+  browser.maybeRenderDrawer();
+  browser.flush();
+  assert.equal(batches().length, 2);
+  assert.equal(batches()[1].items[0].historical_sold, 42443);
+});
+
 test('a PDP snapshot is display-only and does not block a late current sales observation', () => {
   const browser = fixture(false, product(2) + '#ssp-sweep');
   browser.fields.set('#ssp-pd-vlife', { textContent: '—' });
